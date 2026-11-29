@@ -1,6 +1,25 @@
 {% extends "base.html" %}
 {% block content %}
 <p class="lead">Wikidata items that are missing a label, description or sitelink in the languages you choose, most important first. A SPARQL restriction makes the search live and less restricted in the languages it can handle.</p>
+{% if login_configured %}
+{% if let Some(user) = user %}
+<p class="hint">Logged in as <strong>{{ user }}</strong>. <a href="/wikidata-terminator/?action=logout">Log out</a>.</p>
+{% else %}
+{% if let Some(url) = authorize_url %}
+<div class="login-box">
+  <p class="hint">Approve the OAuth Uploader on Wikidata in the new tab, then paste the verification code it shows.</p>
+  <p><a href="{{ url }}" target="_blank" rel="noopener">Approve on Wikidata</a></p>
+  <form method="post" action="/wikidata-terminator/" class="verify">
+    <input type="hidden" name="action" value="login_verify">
+    <label>Verification code <input name="oauth_verifier" required autocomplete="off"></label>
+    <button>Finish login</button>
+  </form>
+</div>
+{% else %}
+<p class="hint"><a href="/wikidata-terminator/?action=authorize">Log in</a> to add labels and descriptions here.</p>
+{% endif %}
+{% endif %}
+{% endif %}
 <form method="post" action="/wikidata-terminator/">
   <div class="row">
     <label>Type
@@ -66,13 +85,33 @@
   {% if !row.description.is_empty() %}<p>{{ row.description }}</p>{% endif %}
   <p class="hint">Claims {{ row.claims }} · IDs {{ row.identifiers }} · Sitelinks {{ row.sitelinks }} · Score {{ row.score }}{% if row.p31 > 0 %} · <a href="{{ row.p31_url }}" target="_blank">{{ row.p31_id }}</a> {{ row.p31_label }}{% endif %}</p>
   {% if let Some(detail) = row.detail %}
+  {% if !edit_fields.is_empty() %}
+  <div class="term-editor">
+    {% for field in edit_fields %}
+    <form class="term-edit" data-item="{{ row.qid }}" data-term="{{ search_type }}">
+      <input type="hidden" name="language" value="{{ field.language }}">
+      <label><span class="lang">{{ field.language }}</span>
+        <input name="value" value="{{ field.value }}" maxlength="250"{% if field.done %} readonly{% endif %}>
+      </label>
+      {% if field.done %}
+      <span class="saved check" title="Already set">✓</span>
+      {% else %}
+      <button type="submit" class="term-save" title="Save">
+        <span class="check">✓</span><span class="spinner" aria-hidden="true"></span>
+      </button>
+      {% endif %}
+      <span class="edit-error error" hidden></span>
+    </form>
+    {% endfor %}
+  </div>
+  {% endif %}
   <div class="row">
     <div>
       <h3>Labels</h3>
       {% if detail.labels.is_empty() %}<p class="muted">None.</p>{% else %}
       <ul class="lang-list">
         {% for label in detail.labels %}
-        <li{% if label.highlight %} class="present"{% endif %}><span class="lang">{{ label.languages }}</span> {{ label.value }}</li>
+        <li{% if label.highlight %} class="present"{% endif %}>{% if edit_fields.is_empty() %}<span class="lang">{{ label.languages }}</span> {{ label.value }}{% else %}<button type="button" class="fill" data-value="{{ label.value }}" title="Use this label"><span class="lang">{{ label.languages }}</span> {{ label.value }}</button>{% endif %}</li>
         {% endfor %}
       </ul>
       {% endif %}
@@ -82,7 +121,7 @@
       {% if detail.descriptions.is_empty() %}<p class="muted">None.</p>{% else %}
       <ul class="lang-list">
         {% for description in detail.descriptions %}
-        <li{% if description.highlight %} class="present"{% endif %}><span class="lang">{{ description.language }}</span> {{ description.value }}</li>
+        <li{% if description.highlight %} class="present"{% endif %}>{% if edit_fields.is_empty() %}<span class="lang">{{ description.language }}</span> {{ description.value }}{% else %}<button type="button" class="fill" data-value="{{ description.value }}" title="Use this description"><span class="lang">{{ description.language }}</span> {{ description.value }}</button>{% endif %}</li>
         {% endfor %}
       </ul>
       {% endif %}
@@ -137,5 +176,53 @@
   if (match[2]) params.set('languages', match[2]);
   location.replace('/wikidata-terminator/?' + params);
 })();
+
+// Click an existing label or description to fill the first empty editor field.
+document.querySelectorAll('button.fill').forEach(button => {
+  button.addEventListener('click', () => {
+    const inputs = [...document.querySelectorAll('form.term-edit input[name=value]')]
+      .filter(input => !input.readOnly);
+    const input = inputs.find(input => input.value.trim() === '') || inputs[0];
+    if (!input) return;
+    input.value = button.dataset.value || '';
+    input.focus();
+  });
+});
+
+// Save one term. The check mark and its spinner share the button.
+document.querySelectorAll('form.term-edit').forEach(form => {
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = form.querySelector('button.term-save');
+    const error = form.querySelector('.edit-error');
+    if (!button) return;
+    error.hidden = true;
+    button.disabled = true;
+    button.classList.add('busy');
+    const data = new URLSearchParams();
+    new FormData(form).forEach((value, key) => data.append(key, value));
+    data.set('action', 'save');
+    data.set('item', form.dataset.item);
+    data.set('term', form.dataset.term);
+    try {
+      const response = await fetch('/wikidata-terminator/save', {
+        method: 'POST',
+        body: data,
+        headers: { 'Accept': 'application/json' },
+      });
+      const result = await response.json();
+      if (result.status !== 'OK') throw new Error(result.error || 'The save failed');
+      form.querySelector('input[name=value]').readOnly = true;
+      button.classList.remove('busy');
+      button.classList.add('saved');
+      button.title = 'Saved';
+    } catch (e) {
+      button.classList.remove('busy');
+      button.disabled = false;
+      error.textContent = e.message;
+      error.hidden = false;
+    }
+  });
+});
 </script>
 {% endblock %}

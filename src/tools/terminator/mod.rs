@@ -9,13 +9,16 @@ mod builder;
 mod query;
 mod update;
 
+use crate::oauth::{OAuth, Session, Token};
 use crate::state::AppState;
-use crate::web::{AppError, Params, render};
-use crate::wiki::percent_encode;
+use crate::web::{AppError, Params, is_same_origin, render};
+use crate::wiki::{Wiki, percent_encode};
 use askama::Template;
 use axum::Json;
 use axum::extract::State;
-use axum::response::Html;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum_extra::extract::PrivateCookieJar;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -23,6 +26,10 @@ use std::sync::Arc;
 
 pub(crate) use update::refresh;
 
+/// The Terminator's OAuth login, kept under the tool's own path.
+const SESSION: Session = Session { name: "terminator_auth", path: "/wikidata-terminator/" };
+/// Wikidata's limit for labels and descriptions.
+const MAX_TERM_LENGTH: usize = 250;
 const DEFAULT_MAX_RESULTS: usize = 50;
 const MAX_RESULTS: usize = 500;
 const MAX_LANGUAGES: usize = 20;
@@ -119,6 +126,16 @@ pub struct Request {
     max_results: Option<String>,
     offset: Option<String>,
     mode: Option<String>,
+    /// The one-item editor: the item, term type, language and new value.
+    #[serde(default)]
+    item: String,
+    #[serde(default)]
+    term: String,
+    #[serde(default)]
+    language: String,
+    #[serde(default)]
+    value: String,
+    oauth_verifier: Option<String>,
 }
 
 impl Request {
@@ -239,6 +256,14 @@ struct DisplaySearch {
     prev_url: Option<String>,
 }
 
+/// One missing term of the one-item editor.
+struct EditField {
+    language: String,
+    value: String,
+    /// The item already has this term; the field is shown read-only.
+    done: bool,
+}
+
 #[derive(Template)]
 #[template(path = "tools/wikidata_terminator.html")]
 struct Page<'a> {
@@ -251,14 +276,32 @@ struct Page<'a> {
     result_choices: Vec<(usize, bool)>,
     missing_languages: String,
     present_languages: String,
+    user: Option<String>,
+    login_configured: bool,
+    authorize_url: Option<String>,
+    edit_fields: Vec<EditField>,
     search: Option<DisplaySearch>,
     error: Option<String>,
 }
 
 pub async fn handler(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Params(request): Params<Request>,
-) -> Result<Html<String>, AppError> {
+) -> Result<Response, AppError> {
+    let jar = state.cookies(&headers);
+    match request.action.as_deref().unwrap_or_default() {
+        "authorize" => return authorize(&state, jar).await,
+        "logout" => return Ok((SESSION.without_tokens(jar), Redirect::to(SESSION.path)).into_response()),
+        "login_verify" => return login_verify(&state, jar, &request).await,
+        _ => {}
+    }
+    let user = logged_in_user(&state, &jar).await;
+    let request_token = SESSION.request_token(&jar);
+    let authorize_url = match (&user, &request_token, state.uploader_oauth.as_ref()) {
+        (None, Some(token), Some(oauth)) => Some(oauth.authorize_url(&token.key)),
+        _ => None,
+    };
     let missing_languages = request.missing_languages();
     let mut page = Page {
         title: "Wikidata Terminator",
@@ -270,11 +313,15 @@ pub async fn handler(
         result_choices: [50, 100, 250, 500].map(|n| (n, n == request.max_results())).to_vec(),
         missing_languages: request.languages.clone(),
         present_languages: request.present.clone(),
+        user,
+        login_configured: state.uploader_oauth.is_some(),
+        authorize_url,
+        edit_fields: vec![],
         search: None,
         error: None,
     };
     if missing_languages.is_empty() {
-        return render(&page);
+        return Ok((jar, render(&page)?.into_response()).into_response());
     }
     let params = request.params();
     match query::run(&state, &params).await {
@@ -284,6 +331,12 @@ pub async fn handler(
                 && let (Some(row), Some(candidate)) = (rows.first_mut(), search.results.first())
             {
                 row.detail = item_detail(&state.http, candidate.q, &params).await;
+            }
+            if params.mode == Mode::Game
+                && page.user.is_some()
+                && let Some(detail) = rows.first().and_then(|row| row.detail.as_ref())
+            {
+                page.edit_fields = build_edit_fields(&params, detail);
             }
             page.search = Some(DisplaySearch {
                 rows,
@@ -296,7 +349,48 @@ pub async fn handler(
         }
         Err(e) => page.error = Some(public_error(&e)),
     }
-    render(&page)
+    Ok((jar, render(&page)?.into_response()).into_response())
+}
+
+/// Starts the OAuth handshake, then shows the approval link and the form for
+/// the code the wiki displays (the consumer is registered as out-of-band).
+async fn authorize(state: &AppState, jar: PrivateCookieJar) -> Result<Response, AppError> {
+    let Some(oauth) = state.uploader_oauth.as_ref() else {
+        return Ok(Redirect::to(SESSION.path).into_response());
+    };
+    let (request_token, _) = oauth.initiate("oob").await?;
+    let verify = format!("{}?action=verify", SESSION.path);
+    Ok((SESSION.with_request_token(jar, &request_token), Redirect::to(&verify)).into_response())
+}
+
+async fn login_verify(state: &AppState, jar: PrivateCookieJar, request: &Request) -> Result<Response, AppError> {
+    let Some(oauth) = state.uploader_oauth.as_ref() else {
+        return Ok(Redirect::to(SESSION.path).into_response());
+    };
+    let verifier = request.oauth_verifier.as_deref().map(str::trim).unwrap_or_default();
+    let Some(request_token) = SESSION.request_token(&jar) else {
+        return Ok(Redirect::to(SESSION.path).into_response());
+    };
+    if verifier.is_empty() {
+        return Ok((StatusCode::BAD_REQUEST, "The verification code is missing.").into_response());
+    }
+    match oauth.access_token(&request_token, verifier).await {
+        Ok(access) => Ok((SESSION.with_access_token(jar, &access), Redirect::to(SESSION.path)).into_response()),
+        Err(e) => {
+            tracing::warn!("Terminator OAuth login failed: {e:#}");
+            Ok((StatusCode::BAD_GATEWAY, "The login failed; please try again.").into_response())
+        }
+    }
+}
+
+async fn logged_in_user(state: &AppState, jar: &PrivateCookieJar) -> Option<String> {
+    let oauth = state.uploader_oauth.as_ref()?;
+    let token = SESSION.access_token(jar)?;
+    let answer = oauth
+        .api(&Wiki::wikidata().api_url(), Some(&token), &[("action", "query"), ("meta", "userinfo")])
+        .await
+        .ok()?;
+    answer["query"]["userinfo"]["name"].as_str().map(str::to_string)
 }
 
 async fn display_rows(
@@ -446,6 +540,152 @@ fn sitelink_language(site: &str) -> String {
         Some((_, language)) => language.to_string(),
         None => builder::wikipedia_language(site),
     }
+}
+
+/// One editor field per missing language. A term that the item already has is
+/// shown read-only; a missing label starts with the matching sitelink title.
+fn build_edit_fields(params: &query::SearchParams, detail: &ItemDetail) -> Vec<EditField> {
+    if params.search_type == SearchType::Sites {
+        return vec![];
+    }
+    params
+        .missing_languages
+        .iter()
+        .map(|language| {
+            let existing = match params.search_type {
+                SearchType::Labels => label_in_language(detail, language),
+                SearchType::Descriptions => {
+                    detail.descriptions.iter().find(|term| term.language == *language).map(|term| term.value.clone())
+                }
+                SearchType::Sites => None,
+            };
+            match existing {
+                Some(value) => EditField { language: language.clone(), value, done: true },
+                None => {
+                    let value = match params.search_type {
+                        SearchType::Labels => detail
+                            .sitelinks
+                            .iter()
+                            .find(|link| link.language == *language)
+                            .map(|link| link.title.clone())
+                            .unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    EditField { language: language.clone(), value, done: false }
+                }
+            }
+        })
+        .collect()
+}
+
+fn label_in_language(detail: &ItemDetail, language: &str) -> Option<String> {
+    detail
+        .labels
+        .iter()
+        .find(|group| group.languages.split(", ").any(|code| code == language))
+        .map(|group| group.value.clone())
+}
+
+/// The inline editor's save endpoint; answers JSON for the page's script.
+pub async fn save(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Params(request): Params<Request>,
+) -> Json<Value> {
+    if !is_same_origin(&headers) {
+        return Json(json!({"status": "ERROR", "error": "Requests must come from this site"}));
+    }
+    let Some(oauth) = state.uploader_oauth.as_ref() else {
+        return Json(json!({"status": "ERROR", "error": "Editing is not configured"}));
+    };
+    let jar = state.cookies(&headers);
+    let Some(token) = SESSION.access_token(&jar) else {
+        return Json(json!({"status": "ERROR", "error": "Log in to edit"}));
+    };
+    let edit = match edit_from_request(&request) {
+        Ok(edit) => edit,
+        Err(error) => return Json(json!({"status": "ERROR", "error": error})),
+    };
+    match apply_edit(oauth, &token, &edit).await {
+        Ok(()) => Json(json!({"status": "OK"})),
+        Err(error) => Json(json!({"status": "ERROR", "error": error})),
+    }
+}
+
+struct Edit {
+    item: String,
+    term: SearchType,
+    language: String,
+    value: String,
+}
+
+fn edit_from_request(request: &Request) -> Result<Edit, String> {
+    let item = request
+        .item
+        .trim()
+        .strip_prefix('Q')
+        .and_then(|number| number.parse::<u32>().ok())
+        .filter(|number| *number > 0)
+        .map(|number| format!("Q{number}"))
+        .ok_or_else(|| "Bad item id".to_string())?;
+    let term = match request.term.trim() {
+        "labels" => SearchType::Labels,
+        "descriptions" => SearchType::Descriptions,
+        _ => return Err("Only labels and descriptions can be edited here".to_string()),
+    };
+    let language = request.language.trim().to_lowercase();
+    if !builder::valid_language(&language) {
+        return Err("Bad language code".to_string());
+    }
+    let value = request.value.trim();
+    if value.is_empty() {
+        return Err("The value is empty".to_string());
+    }
+    if value.chars().count() > MAX_TERM_LENGTH {
+        return Err(format!("The value is longer than {MAX_TERM_LENGTH} characters"));
+    }
+    if value.chars().any(char::is_control) {
+        return Err("The value contains control characters".to_string());
+    }
+    Ok(Edit { item, term, language, value: value.to_string() })
+}
+
+async fn apply_edit(oauth: &OAuth, token: &Token, edit: &Edit) -> Result<(), String> {
+    let api = Wiki::wikidata().api_url();
+    let tokens =
+        oauth.api(&api, Some(token), &[("action", "query"), ("meta", "tokens")]).await.map_err(|e| format!("{e:#}"))?;
+    let csrf =
+        tokens["query"]["tokens"]["csrftoken"].as_str().ok_or_else(|| "Could not get an edit token".to_string())?;
+    let action = match edit.term {
+        SearchType::Labels => "wbsetlabel",
+        SearchType::Descriptions => "wbsetdescription",
+        SearchType::Sites => return Err("Sitelinks are edited on Wikidata".to_string()),
+    };
+    let summary = format!(
+        "Added {} {} (Terminator)",
+        edit.language,
+        if edit.term == SearchType::Labels { "label" } else { "description" }
+    );
+    let answer = oauth
+        .api(
+            &api,
+            Some(token),
+            &[
+                ("action", action),
+                ("id", &edit.item),
+                ("language", &edit.language),
+                ("value", &edit.value),
+                ("summary", &summary),
+                ("token", csrf),
+            ],
+        )
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    if let Some(error) = answer.get("error") {
+        let info = error["info"].as_str().unwrap_or("The edit failed");
+        return Err(info.to_string());
+    }
+    Ok(())
 }
 
 /// Labels and descriptions for `ids`, in the requested languages.
@@ -598,6 +838,11 @@ mod tests {
             max_results: Some("1000".into()),
             offset: Some("-1".into()),
             mode: Some("GAME".into()),
+            item: String::new(),
+            term: String::new(),
+            language: String::new(),
+            value: String::new(),
+            oauth_verifier: None,
         };
         assert_eq!(request.max_results(), MAX_RESULTS);
         assert_eq!(request.offset(), 0);
@@ -620,6 +865,11 @@ mod tests {
             max_results: None,
             offset: None,
             mode: None,
+            item: String::new(),
+            term: String::new(),
+            language: String::new(),
+            value: String::new(),
+            oauth_verifier: None,
         };
         assert_eq!(request.present_type(), SearchType::Labels);
         request.present_type = "sites".into();
@@ -734,6 +984,11 @@ mod tests {
             max_results: None,
             offset: None,
             mode: Some("game".into()),
+            item: String::new(),
+            term: String::new(),
+            language: String::new(),
+            value: String::new(),
+            oauth_verifier: None,
         };
         let page = Page {
             title: "Wikidata Terminator",
@@ -745,6 +1000,10 @@ mod tests {
             result_choices: vec![(50, true)],
             missing_languages: "kea".into(),
             present_languages: "pt".into(),
+            user: Some("Example".into()),
+            login_configured: true,
+            authorize_url: None,
+            edit_fields: vec![EditField { language: "kea".into(), value: "Foo (kea)".into(), done: false }],
             search: Some(DisplaySearch {
                 rows: vec![row],
                 note: None,
@@ -758,5 +1017,44 @@ mod tests {
         assert!(html.contains("lang-list"));
         assert!(html.contains("https://pt.wikipedia.org/wiki/Foo_(pt)"));
         assert!(html.contains("class=\"present\""));
+        assert!(html.contains("class=\"term-edit\""));
+        assert!(html.contains("class=\"term-save\""));
+        assert!(html.contains("class=\"spinner\""));
+        assert!(html.contains("class=\"fill\""));
+    }
+
+    #[test]
+    fn edit_fields_follow_the_missing_languages() {
+        let params = search_params(&["kea", "de"], &["pt"]);
+        let entity = json!({
+            "labels": {"pt": {"value": "Foo"}, "de": {"value": "Bar"}},
+            "descriptions": {"pt": {"value": "Portuguese"}},
+            "sitelinks": {"keawiki": {"title": "Foo (kea)"}}
+        });
+        let detail = parse_detail(&entity, &params).unwrap();
+        let fields = build_edit_fields(&params, &detail);
+        assert_eq!(fields.len(), 2);
+        assert_eq!(
+            (fields[0].language.as_str(), fields[0].value.as_str(), fields[0].done),
+            ("kea", "Foo (kea)", false)
+        );
+        assert_eq!((fields[1].language.as_str(), fields[1].value.as_str(), fields[1].done), ("de", "Bar", true));
+    }
+
+    #[test]
+    fn edits_are_validated() {
+        let edit = |query: &str| edit_from_request(&serde_urlencoded::from_str(query).unwrap());
+        let ok = edit("item=Q42&term=labels&language=kea&value=+Foo+").unwrap();
+        assert_eq!(
+            (ok.item.as_str(), ok.term, ok.language.as_str(), ok.value.as_str()),
+            ("Q42", SearchType::Labels, "kea", "Foo")
+        );
+        assert!(edit("item=Q0&term=labels&language=kea&value=x").is_err());
+        assert!(edit("item=Q42&term=sites&language=kea&value=x").is_err());
+        assert!(edit("item=Q42&term=labels&language=e&value=x").is_err());
+        assert!(edit("item=Q42&term=labels&language=kea&value=").is_err());
+        assert!(edit("item=Q42&term=labels&language=kea&value=a%0Ab").is_err());
+        let long = format!("item=Q42&term=labels&language=kea&value={}", "x".repeat(MAX_TERM_LENGTH + 1));
+        assert!(edit(&long).is_err());
     }
 }

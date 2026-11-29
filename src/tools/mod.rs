@@ -74,7 +74,7 @@ use axum::Router;
 use axum::extract::Request;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{MethodRouter, get};
+use axum::routing::{MethodRouter, get, post};
 use std::sync::Arc;
 
 type State = Arc<AppState>;
@@ -163,6 +163,7 @@ pub fn routes() -> Router<State> {
         // The Terminator's old API, for callers that kept the address.
         .route("/wikidata-terminator/api.php", get(terminator::api).post(terminator::api))
         .route("/wikidata-terminator/api/", get(terminator::api).post(terminator::api))
+        .route("/wikidata-terminator/save", post(terminator::save))
 }
 
 /// Counts each request to a tool for the service dashboard, by status
