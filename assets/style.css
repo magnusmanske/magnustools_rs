@@ -166,6 +166,13 @@ nav.pagination a { color: var(--fg); }
 nav.pagination a:hover { border-color: var(--accent); color: var(--accent); }
 nav.pagination span { color: var(--muted); }
 
+/* Wikitext terms by language, in the Terminator's one-item view. */
+.lang-list { list-style: none; margin: 0.25rem 0; padding: 0; }
+.lang-list li { padding: 0.1rem 0; }
+.lang-list .lang { display: inline-block; min-width: 4rem; color: var(--muted); font-family: var(--mono); font-size: 0.8125rem; }
+.lang-list li.present { font-weight: 600; }
+.lang-list li.present .lang { color: var(--accent); }
+
 .thumbs { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .thumbs img { max-width: 180px; max-height: 180px; border-radius: var(--radius); }
 ul.hits { list-style: none; padding: 0; }

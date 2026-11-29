@@ -11,7 +11,16 @@
       </select>
     </label>
     <label>Missing in <span class="hint">en, de, …</span> <input type="text" name="languages" value="{{ missing_languages }}" placeholder="en"></label>
-    <label>Also has <span class="hint">optional</span> <input type="text" name="present" value="{{ present_languages }}"></label>
+    <label>Also has <span class="hint">optional; type and languages</span>
+      <span style="display:flex;gap:.35rem">
+        <select name="present_type">
+          <option value="labels"{% if present_type == "labels" %} selected{% endif %}>labels</option>
+          <option value="descriptions"{% if present_type == "descriptions" %} selected{% endif %}>descriptions</option>
+          <option value="sites"{% if present_type == "sites" %} selected{% endif %}>sitelinks</option>
+        </select>
+        <input type="text" name="present" value="{{ present_languages }}" style="min-width:6rem">
+      </span>
+    </label>
   </div>
   <div class="row">
     <label>Sort by
@@ -50,6 +59,49 @@
 {% if search.rows.is_empty() %}
 <p class="muted">No items found.</p>
 {% else %}
+{% if mode == "game" %}
+{% for row in search.rows %}
+<div class="game-item">
+  <h2><a href="{{ row.url }}" target="_blank">{{ row.label }}</a> <span class="muted">{{ row.qid }}</span></h2>
+  {% if !row.description.is_empty() %}<p>{{ row.description }}</p>{% endif %}
+  <p class="hint">Claims {{ row.claims }} · IDs {{ row.identifiers }} · Sitelinks {{ row.sitelinks }} · Score {{ row.score }}{% if row.p31 > 0 %} · <a href="{{ row.p31_url }}" target="_blank">{{ row.p31_id }}</a> {{ row.p31_label }}{% endif %}</p>
+  {% if let Some(detail) = row.detail %}
+  <div class="row">
+    <div>
+      <h3>Labels</h3>
+      {% if detail.labels.is_empty() %}<p class="muted">None.</p>{% else %}
+      <ul class="lang-list">
+        {% for label in detail.labels %}
+        <li{% if label.highlight %} class="present"{% endif %}><span class="lang">{{ label.languages }}</span> {{ label.value }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    <div>
+      <h3>Descriptions</h3>
+      {% if detail.descriptions.is_empty() %}<p class="muted">None.</p>{% else %}
+      <ul class="lang-list">
+        {% for description in detail.descriptions %}
+        <li{% if description.highlight %} class="present"{% endif %}><span class="lang">{{ description.language }}</span> {{ description.value }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    <div>
+      <h3>Sitelinks</h3>
+      {% if detail.sitelinks.is_empty() %}<p class="muted">None.</p>{% else %}
+      <ul class="lang-list">
+        {% for link in detail.sitelinks %}
+        <li{% if link.highlight %} class="present"{% endif %}><span class="lang">{{ link.language }}</span> {% if link.url.is_empty() %}{{ link.title }}{% else %}<a href="{{ link.url }}" target="_blank">{{ link.title }}</a>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endfor %}
+{% else %}
 <div class="table-wrap">
 <table>
   <thead><tr><th>Item</th><th>Description</th><th>Type</th><th class="num">Claims</th><th class="num">IDs</th><th class="num">Sitelinks</th><th class="num">Score</th></tr></thead>
@@ -72,6 +124,7 @@
   {%- if let Some(prev) = search.prev_url %}<a rel="prev" href="{{ prev }}">Previous</a>{% else %}<span class="muted">Previous</span>{% endif %}
   <a rel="next" href="{{ search.next_url }}">Next</a>
 </nav>
+{% endif %}
 {% endif %}
 {% endif %}
 <script>

@@ -36,6 +36,19 @@ pub fn wikipedia_site_id(language: &str) -> String {
     format!("{}wiki", wikipedia_subdomain(language).replace('-', "_"))
 }
 
+/// The language code of a Wikipedia sitelink site id, the inverse of
+/// [`wikipedia_site_id`].
+pub fn wikipedia_language(site: &str) -> String {
+    if let Some((language, _)) = WIKIPEDIA_SITE_IDS.iter().find(|(_, id)| *id == site) {
+        return (*language).to_string();
+    }
+    let subdomain = site.strip_suffix("wiki").unwrap_or(site);
+    WIKIPEDIA_SUBDOMAINS
+        .iter()
+        .find(|(_, sub)| sub.replace('-', "_") == subdomain)
+        .map_or_else(|| subdomain.to_string(), |(language, _)| (*language).to_string())
+}
+
 /// The numeric id of a Wikidata item (`Q42` or its entity URI), if any.
 pub fn item_number(value: &str) -> Option<u32> {
     let value = value.trim().trim_end_matches('/');
@@ -127,10 +140,11 @@ fn exclude_p31(p31: &[u32]) -> String {
     format!("FILTER NOT EXISTS {{ ?q wdt:P31 ?_mp . VALUES ?_mp {{ {} }} }}", values.join(" "))
 }
 
-/// Nine parameters, each part of the query, are clearer than a wrapper.
+/// Ten parameters, each part of the query, are clearer than a wrapper.
 #[allow(clippy::too_many_arguments)]
 pub fn build_live_query(
     search_type: SearchType,
+    present_type: SearchType,
     missing_languages: &[String],
     present_languages: &[String],
     user_sparql: &str,
@@ -153,7 +167,7 @@ pub fn build_live_query(
         format!("FILTER( ?score >= {min_score} )"),
         "OPTIONAL { ?q wdt:P31 ?p31 }".to_string(),
         missing_filter(search_type, missing_languages),
-        present_filter(search_type, present_languages),
+        present_filter(present_type, present_languages),
     ];
     if let Some(p31) = exclude_p31_ids {
         blocks.push(exclude_p31(p31));
@@ -169,9 +183,9 @@ pub fn build_live_query(
     ))
 }
 
-pub fn build_presence_query(numeric_ids: &[u32], search_type: SearchType, present_languages: &[String]) -> String {
+pub fn build_presence_query(numeric_ids: &[u32], present_type: SearchType, present_languages: &[String]) -> String {
     let values: Vec<String> = numeric_ids.iter().map(|q| format!("wd:Q{q}")).collect();
-    let filter = present_filter(search_type, present_languages);
+    let filter = present_filter(present_type, present_languages);
     format!("SELECT ?q WHERE {{\n  VALUES ?q {{ {} }}\n  {filter}\n}}", values.join(" "))
 }
 
@@ -188,6 +202,11 @@ mod tests {
         assert_eq!(wikipedia_subdomain("nb"), "no");
         assert_eq!(wikipedia_site_id("nb"), "nowiki");
         assert_eq!(wikipedia_site_id("be-tarask"), "be_x_oldwiki");
+        assert_eq!(wikipedia_language("enwiki"), "en");
+        assert_eq!(wikipedia_language("nowiki"), "nb");
+        assert_eq!(wikipedia_language("be_x_oldwiki"), "be-tarask");
+        assert_eq!(wikipedia_language("zh_classicalwiki"), "lzh");
+        assert_eq!(wikipedia_language("commonswiki"), "commons");
         assert_eq!(item_number("http://www.wikidata.org/entity/Q42"), Some(42));
         assert_eq!(item_number("Q0"), None);
         assert_eq!(item_number("L1"), None);
@@ -206,6 +225,7 @@ mod tests {
     fn live_query_has_the_expected_shape() {
         let query = build_live_query(
             SearchType::Labels,
+            SearchType::Labels,
             &["cy".to_string()],
             &[],
             "SELECT ?q { ?q wdt:P31 wd:Q4915012 }",
@@ -220,6 +240,26 @@ mod tests {
         assert!(query.contains("wd:Q5"));
         assert!(query.contains("LIMIT 50 OFFSET 0"));
         assert!(!query.contains("NOT EXISTS {  }"));
+    }
+
+    #[test]
+    fn present_type_is_independent_of_the_missing_type() {
+        let query = build_live_query(
+            SearchType::Labels,
+            SearchType::Sites,
+            &["kea".to_string()],
+            &["pt".to_string()],
+            "SELECT ?q { ?q wdt:P31 wd:Q5 }",
+            None,
+            15,
+            SortField::Score,
+            10,
+            0,
+        )
+        .unwrap();
+        assert!(query.contains("rdfs:label"), "the labels are missing");
+        assert!(query.contains("schema:about"), "the articles are present");
+        assert!(!query.contains("schema:description"));
     }
 
     #[test]

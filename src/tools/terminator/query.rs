@@ -46,6 +46,9 @@ pub struct Search {
 #[derive(Debug, Clone)]
 pub struct SearchParams {
     pub search_type: SearchType,
+    /// The type checked against the present languages; the old UI used the same
+    /// type for both lists, but they are independent.
+    pub present_type: SearchType,
     pub missing_languages: Vec<String>,
     pub present_languages: Vec<String>,
     pub sparql: String,
@@ -79,6 +82,7 @@ async fn run_live(params: &SearchParams, exclude_p31: Option<&[u32]>) -> Result<
     let limit = if game { params.max_results.max(50) } else { params.max_results };
     let query = builder::build_live_query(
         params.search_type,
+        params.present_type,
         &params.missing_languages,
         &params.present_languages,
         &params.sparql,
@@ -220,7 +224,7 @@ async fn filter_by_presence(candidates: &[Candidate], params: &SearchParams) -> 
     let client = sparql_client()?;
     for chunk in candidates.chunks(PRESENCE_CHUNK) {
         let ids: Vec<u32> = chunk.iter().map(|candidate| candidate.q).collect();
-        let query = builder::build_presence_query(&ids, params.search_type, &params.present_languages);
+        let query = builder::build_presence_query(&ids, params.present_type, &params.present_languages);
         let json = client.query_json(&query).await.map_err(|e| AppError::Upstream(anyhow::Error::new(e)))?;
         for binding in json["results"]["bindings"].as_array().into_iter().flatten() {
             if let Some(q) = binding["q"]["value"].as_str().and_then(builder::item_number) {
@@ -337,6 +341,7 @@ mod tests {
     fn where_clause_uses_parameters() {
         let params = SearchParams {
             search_type: SearchType::Labels,
+            present_type: SearchType::Labels,
             missing_languages: vec!["cy".into(), "en".into()],
             present_languages: vec![],
             sparql: String::new(),

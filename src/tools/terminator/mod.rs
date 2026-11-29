@@ -18,7 +18,7 @@ use axum::extract::State;
 use axum::response::Html;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub(crate) use update::refresh;
@@ -106,6 +106,10 @@ pub struct Request {
     languages: String,
     #[serde(default)]
     present: String,
+    /// The type checked against the present languages; empty means the same as
+    /// `type`, which is what older links and the old UI sent.
+    #[serde(default)]
+    present_type: String,
     #[serde(default)]
     sparql: String,
     #[serde(default)]
@@ -150,9 +154,14 @@ impl Request {
         parse_languages(&self.present)
     }
 
+    fn present_type(&self) -> SearchType {
+        if self.present_type.trim().is_empty() { self.search_type() } else { SearchType::parse(&self.present_type) }
+    }
+
     fn params(&self) -> query::SearchParams {
         query::SearchParams {
             search_type: self.search_type(),
+            present_type: self.present_type(),
             missing_languages: self.missing_languages(),
             present_languages: self.present_languages(),
             sparql: self.sparql.trim().to_string(),
@@ -191,6 +200,35 @@ struct DisplayRow {
     identifiers: i64,
     sitelinks: i64,
     score: i64,
+    /// The item's own terms, for the one-item view.
+    detail: Option<ItemDetail>,
+}
+
+/// The terms an item already has, to judge a translation before adding it.
+struct ItemDetail {
+    labels: Vec<LabelGroup>,
+    descriptions: Vec<Term>,
+    sitelinks: Vec<SiteLink>,
+}
+
+struct Term {
+    language: String,
+    value: String,
+    highlight: bool,
+}
+
+/// The languages that share one label value.
+struct LabelGroup {
+    value: String,
+    languages: String,
+    highlight: bool,
+}
+
+struct SiteLink {
+    language: String,
+    title: String,
+    url: String,
+    highlight: bool,
 }
 
 struct DisplaySearch {
@@ -207,6 +245,7 @@ struct Page<'a> {
     title: &'static str,
     request: &'a Request,
     search_type: &'static str,
+    present_type: &'static str,
     sort: &'static str,
     mode: &'static str,
     result_choices: Vec<(usize, bool)>,
@@ -225,6 +264,7 @@ pub async fn handler(
         title: "Wikidata Terminator",
         request: &request,
         search_type: request.search_type().as_str(),
+        present_type: request.present_type().as_str(),
         sort: request.sort().as_str(),
         mode: request.mode().as_str(),
         result_choices: [50, 100, 250, 500].map(|n| (n, n == request.max_results())).to_vec(),
@@ -239,7 +279,12 @@ pub async fn handler(
     let params = request.params();
     match query::run(&state, &params).await {
         Ok(search) => {
-            let rows = display_rows(&state, &search.results, &params).await;
+            let mut rows = display_rows(&state, &search.results, &params).await;
+            if params.mode == Mode::Game
+                && let (Some(row), Some(candidate)) = (rows.first_mut(), search.results.first())
+            {
+                row.detail = item_detail(&state.http, candidate.q, &params).await;
+            }
             page.search = Some(DisplaySearch {
                 rows,
                 note: search.note,
@@ -289,9 +334,118 @@ async fn display_rows(
                 identifiers: candidate.identifiers,
                 sitelinks: candidate.sitelinks,
                 score: candidate.score,
+                detail: None,
             }
         })
         .collect()
+}
+
+/// The labels, descriptions and sitelinks of one item, with the languages the
+/// user asked about first and highlighted. Only the game mode has one item, so
+/// this stays one small API call.
+async fn item_detail(http: &reqwest::Client, q: u32, params: &query::SearchParams) -> Option<ItemDetail> {
+    let id = format!("Q{q}");
+    let json = crate::mediawiki::api(
+        http,
+        &crate::wiki::Wiki::wikidata(),
+        &[("action", "wbgetentities"), ("ids", id.as_str()), ("props", "labels|descriptions|sitelinks")],
+    )
+    .await
+    .map_err(|e| tracing::warn!("cannot load the Terminator item {id}: {e:#}"))
+    .ok()?;
+    parse_detail(&json["entities"][&id], params)
+}
+
+fn parse_detail(entity: &Value, params: &query::SearchParams) -> Option<ItemDetail> {
+    if entity.get("missing").is_some() || entity.is_null() {
+        return None;
+    }
+
+    let mut by_value: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (language, term) in entity["labels"].as_object().into_iter().flatten() {
+        if let Some(value) = term["value"].as_str() {
+            by_value.entry(value.to_string()).or_default().push(language.clone());
+        }
+    }
+    let mut groups: Vec<(String, Vec<String>)> = by_value.into_iter().collect();
+    for (_, languages) in &mut groups {
+        sort_languages(languages, params);
+    }
+    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+    let labels = groups
+        .into_iter()
+        .map(|(value, languages)| LabelGroup {
+            highlight: languages.iter().any(|language| is_present(language, params)),
+            languages: languages.join(", "),
+            value,
+        })
+        .collect();
+
+    let mut descriptions: Vec<Term> = entity["descriptions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(language, term)| {
+            Some(Term {
+                language: language.clone(),
+                value: term["value"].as_str()?.to_string(),
+                highlight: is_present(language, params),
+            })
+        })
+        .collect();
+    descriptions.sort_by(|a, b| language_order(&a.language, &b.language, params));
+
+    let mut sitelinks: Vec<SiteLink> = entity["sitelinks"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(site, link)| {
+            let title = link["title"].as_str()?;
+            let language = sitelink_language(site);
+            Some(SiteLink {
+                highlight: is_present(&language, params),
+                url: crate::wiki::Wiki::from_dbname(site).map(|wiki| wiki.page_url(title)).unwrap_or_default(),
+                language,
+                title: title.to_string(),
+            })
+        })
+        .collect();
+    sitelinks.sort_by(|a, b| language_order(&a.language, &b.language, params));
+
+    Some(ItemDetail { labels, descriptions, sitelinks })
+}
+
+fn is_present(language: &str, params: &query::SearchParams) -> bool {
+    params.present_languages.iter().any(|present| present == language)
+}
+
+fn language_order(a: &str, b: &str, params: &query::SearchParams) -> std::cmp::Ordering {
+    language_rank(a, params).cmp(&language_rank(b, params)).then_with(|| a.cmp(b))
+}
+
+/// Present languages first, then the missing ones, then the rest.
+fn language_rank(language: &str, params: &query::SearchParams) -> u8 {
+    if is_present(language, params) {
+        0
+    } else if params.missing_languages.iter().any(|missing| missing == language) {
+        1
+    } else {
+        2
+    }
+}
+
+fn sort_languages(languages: &mut [String], params: &query::SearchParams) {
+    languages.sort_by(|a, b| language_order(a, b, params));
+}
+
+/// The language of a sitelink site id: `enwiki` → `en`, `enwikisource` → `en`.
+fn sitelink_language(site: &str) -> String {
+    const PROJECTS: &[&str] =
+        &["wiktionary", "wikisource", "wikiquote", "wikibooks", "wikinews", "wikivoyage", "wikiversity", "wikimedia"];
+    match PROJECTS.iter().find_map(|project| site.strip_suffix(project).map(|language| (*project, language))) {
+        Some((_, language)) => language.to_string(),
+        None => builder::wikipedia_language(site),
+    }
 }
 
 /// Labels and descriptions for `ids`, in the requested languages.
@@ -352,8 +506,9 @@ fn public_error(error: &AppError) -> String {
 
 fn page_url(request: &Request, offset: usize) -> String {
     let mut url = format!(
-        "/wikidata-terminator/?type={}&languages={}&present={}&sort_by={}&sui={}&max_results={}&offset={}&mode={}",
+        "/wikidata-terminator/?type={}&present_type={}&languages={}&present={}&sort_by={}&sui={}&max_results={}&offset={}&mode={}",
         percent_encode(request.search_type().as_str()),
+        percent_encode(request.present_type().as_str()),
         percent_encode(&request.languages),
         percent_encode(&request.present),
         percent_encode(request.sort().as_str()),
@@ -436,6 +591,7 @@ mod tests {
             r#type: String::new(),
             languages: "en".into(),
             present: String::new(),
+            present_type: String::new(),
             sparql: String::new(),
             sort_by: String::new(),
             sui: false,
@@ -447,5 +603,160 @@ mod tests {
         assert_eq!(request.offset(), 0);
         assert_eq!(request.mode(), Mode::Game);
         assert_eq!(request.search_type(), SearchType::Labels);
+        assert_eq!(request.present_type(), SearchType::Labels, "empty means the same type");
+    }
+
+    #[test]
+    fn present_type_can_differ_from_the_missing_type() {
+        let mut request = Request {
+            action: None,
+            r#type: "labels".into(),
+            present: "pt".into(),
+            present_type: String::new(),
+            languages: "kea".into(),
+            sparql: String::new(),
+            sort_by: String::new(),
+            sui: false,
+            max_results: None,
+            offset: None,
+            mode: None,
+        };
+        assert_eq!(request.present_type(), SearchType::Labels);
+        request.present_type = "sites".into();
+        assert_eq!(request.present_type(), SearchType::Sites);
+        request.present_type = "nonsense".into();
+        assert_eq!(request.present_type(), SearchType::Labels, "an unknown type falls back to labels");
+    }
+
+    fn search_params(missing: &[&str], present: &[&str]) -> query::SearchParams {
+        query::SearchParams {
+            search_type: SearchType::Labels,
+            present_type: SearchType::Labels,
+            missing_languages: missing.iter().map(|language| (*language).to_string()).collect(),
+            present_languages: present.iter().map(|language| (*language).to_string()).collect(),
+            sparql: String::new(),
+            sort: SortField::Score,
+            show_untranslatables: false,
+            max_results: 50,
+            offset: 0,
+            mode: Mode::Game,
+        }
+    }
+
+    #[test]
+    fn sitelink_languages_strip_the_project() {
+        assert_eq!(sitelink_language("enwiki"), "en");
+        assert_eq!(sitelink_language("enwikisource"), "en");
+        assert_eq!(sitelink_language("commonswiki"), "commons");
+        assert_eq!(sitelink_language("specieswiki"), "species");
+        assert_eq!(sitelink_language("be_x_oldwiki"), "be-tarask");
+        assert_eq!(sitelink_language("nowiki"), "nb");
+    }
+
+    #[test]
+    fn item_terms_put_the_requested_languages_first() {
+        let params = search_params(&["kea"], &["pt"]);
+        let entity = json!({
+            "labels": {
+                "en": {"value": "Foo"},
+                "pt": {"value": "Foo"},
+                "de": {"value": "Foo"},
+                "fr": {"value": "Bar"}
+            },
+            "descriptions": {
+                "en": {"value": "English"},
+                "pt": {"value": "Portuguese"},
+                "de": {"value": "German"}
+            },
+            "sitelinks": {
+                "enwiki": {"title": "Foo"},
+                "ptwiki": {"title": "Foo (pt)"},
+                "dewiki": {"title": "Foo (de)"}
+            }
+        });
+        let detail = parse_detail(&entity, &params).unwrap();
+
+        // One label value, the languages that share it, present language first.
+        assert_eq!(detail.labels[0].value, "Foo");
+        assert_eq!(detail.labels[0].languages, "pt, de, en");
+        assert!(detail.labels[0].highlight);
+        assert_eq!(detail.labels[1].value, "Bar");
+        assert_eq!(detail.labels[1].languages, "fr");
+        assert!(!detail.labels[1].highlight);
+
+        assert_eq!(detail.descriptions[0].language, "pt");
+        assert!(detail.descriptions[0].highlight);
+        assert_eq!(detail.descriptions[1].language, "de");
+
+        assert_eq!(detail.sitelinks[0].language, "pt");
+        assert!(detail.sitelinks[0].highlight);
+        assert!(detail.sitelinks[0].url.contains("pt.wikipedia.org"));
+        assert_eq!(detail.sitelinks[1].language, "de");
+    }
+
+    #[test]
+    fn a_missing_item_has_no_detail() {
+        assert!(parse_detail(&json!({"missing": ""}), &search_params(&["en"], &[])).is_none());
+    }
+
+    #[test]
+    fn game_view_renders_the_language_lists() {
+        let params = search_params(&["kea"], &["pt"]);
+        let entity = json!({
+            "labels": {"pt": {"value": "Foo"}, "de": {"value": "Foo"}},
+            "descriptions": {"pt": {"value": "Portuguese"}},
+            "sitelinks": {"ptwiki": {"title": "Foo (pt)"}}
+        });
+        let row = DisplayRow {
+            qid: "Q1".into(),
+            url: "https://www.wikidata.org/wiki/Q1".into(),
+            label: "Foo".into(),
+            description: "Portuguese".into(),
+            p31: 5,
+            p31_id: "Q5".into(),
+            p31_url: "https://www.wikidata.org/wiki/Q5".into(),
+            p31_label: "human".into(),
+            claims: 1,
+            identifiers: 2,
+            sitelinks: 3,
+            score: 2,
+            detail: parse_detail(&entity, &params),
+        };
+        let request = Request {
+            action: None,
+            r#type: "labels".into(),
+            languages: "kea".into(),
+            present: "pt".into(),
+            present_type: "labels".into(),
+            sparql: String::new(),
+            sort_by: String::new(),
+            sui: false,
+            max_results: None,
+            offset: None,
+            mode: Some("game".into()),
+        };
+        let page = Page {
+            title: "Wikidata Terminator",
+            request: &request,
+            search_type: "labels",
+            present_type: "labels",
+            sort: "score",
+            mode: "game",
+            result_choices: vec![(50, true)],
+            missing_languages: "kea".into(),
+            present_languages: "pt".into(),
+            search: Some(DisplaySearch {
+                rows: vec![row],
+                note: None,
+                tier: None,
+                next_url: "/next".into(),
+                prev_url: None,
+            }),
+            error: None,
+        };
+        let html = page.render().unwrap();
+        assert!(html.contains("lang-list"));
+        assert!(html.contains("https://pt.wikipedia.org/wiki/Foo_(pt)"));
+        assert!(html.contains("class=\"present\""));
     }
 }
