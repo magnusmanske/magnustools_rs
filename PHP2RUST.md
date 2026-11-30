@@ -14,6 +14,8 @@ magpie (`~/rust/magpie`) is Rust/axum: commonshelper, url2commons, flickr2common
 
 **Status on 2026-11-26 (buggregator counts refreshed 2026-11-26):** isin is part of magnustools since 2026-11-26; no other new magnustools ports since 2026-11-13. The four upload tools (commonshelper, url2commons, flickr2commons, geograph2commons) moved to the Rust/axum `magpie` service on 2026-11-20; their old subdomains are redirect containers. All PHP tools checked on 2026-11-23 still answer 200: GLAMorous (both `/glamorous/` and `/glamorous.php`), tooltranslate, WikiShootMe, FIST, sourcemd, reasonator, WikiFlix and the low-use tools. WikiShootMe, Reasonator and WikiFlix now run `php8.4`, and the `tool` table's active PHP rows were updated to match on 2026-11-23. Reasonator's buggregator backlog is still 4 open (WIKI 54, 66, 315; Codeberg #40); after the 2026-11-26 triage commonshelper has 4 open (all Codeberg), geograph2commons 0, and sourcemd 0 (down from 32). Post-port fixes since 2026-11-13: the most-wanted scan was chunked to stay inside the replica statement limit (2026-11-14), commonsapi's batch image fetch was parallelized (2026-11-22), and missingtopics was reworked (2026-11-23).
 
+**Update 2026-11-30:** tooltranslate's write API was hardened in PHP (typed tool/language names, OAuth plus CSRF on writes, and no SQL or error details in responses), so it is no longer a port target.
+
 Usage figures below are from the 30 days ending 2026-11-23. They are logger uses unless noted; the Rust tools' dashboard uses are counted separately.
 
 ## Redirecting an old tool
@@ -61,9 +63,8 @@ toolforge webservice start
 | # | Tool | Use (30 days to 2026-11-23) | Why Rust helps | Effort | Status |
 |---|---|---|---|---|---|
 | 1 | GLAMorous (`glamtools/public_html/glamorous.php`) | 8.4k | Loads every file name of a category tree (depth up to 20) to count them. Rust: stream and aggregate; reuse `baglama2_rs`'s `global_image_links` and category-tree code. Mostly a memory gain. | M | Still PHP 8.4; 1 open WIKI row; 115 `count()` TypeErrors/30d at `glamorous.php:394`. |
-| 2 | tooltranslate API (`tooltranslate/public_html/api.php`) | 463 | Security, not performance: `update_json` writes under a path built from the request tool name; `add_tool` lets any logged-in user create a name with `../`; SQL strings are returned in responses; write modes lack an explicit CSRF token. Port only the write API (or fix in PHP). | S–M | Still PHP 8.4; 10 open issues (9 Codeberg + 1 WIKI); 5 OAuth token errors/30d. |
 
-Ranked by expected gain, not raw traffic. GLAMorous still spends the most memory per use; tooltranslate is a security fix more than a performance port. most-wanted and isbn2wiki were ported on 2026-11-11 and 2026-11-12, so they are no longer ranked; their 30-day logger totals are mostly pre-port traffic. WikiFlix (94k uses/30d) is the largest remaining PHP tool, but it has not been analysed; its error log suggests a cheap fix first (see below).
+Ranked by expected gain, not raw traffic. GLAMorous is the only remaining new port target; tooltranslate was a security fix rather than a performance port, and its write API was hardened in PHP on 2026-11-30. most-wanted and isbn2wiki were ported on 2026-11-11 and 2026-11-12, so they are no longer ranked; their 30-day logger totals are mostly pre-port traffic. WikiFlix (94k uses/30d) is the largest remaining PHP tool, but it has not been analysed; its error log suggests a cheap fix first (see below).
 
 ## Not worth porting
 
@@ -71,7 +72,7 @@ Ranked by expected gain, not raw traffic. GLAMorous still spends the most memory
 - **WikiShootMe**: the map work runs in the browser; PHP is OAuth and upload pass-through. It now runs php8.4; fix the remaining PHP (timeouts, OAuth) rather than port.
 - **Wikidata Game**: the shared game API (`desc`/`tiles`/`log_action`) is already in `wikidata_todo_rs`, but the PHP `get_candidate` logic and batch jobs remain. Both jobs still fail, and the error log is full of `distributed/demo/primary_sources.php` fetching the retired `tools.wmflabs.org` endpoint (404, then a 30 s timeout). Retire or fix the PHP tool rather than porting it whole; secure `update_game`/`update_all_games` meanwhile.
 - **sourcemd** (0 logged uses, ongoing SPARQL failures; 0 open buggregator rows, down from 32): don't port.
-- **tooltranslate consumers**: consumers load static JSON from tools-static; only the editor is PHP. The fragile part for other tools is `tt.php` (`file_get_contents` without timeout). The editor API is a small security fix (see above); the rest is not worth porting.
+- **tooltranslate consumers**: consumers load static JSON from tools-static; only the editor is PHP. The fragile part for other tools is `tt.php` (`file_get_contents` without timeout). The editor API's security issues were fixed in PHP on 2026-11-30; `tt.php` still calls `file_get_contents` without a timeout, but the rest is not worth porting.
 - **GLAMorgan/TreeViews pageview proxy, BaGLAMa2 API**: thin or I/O-bound.
 - **url2commons, flickr2commons, commonshelper, geograph2commons**: now in `magpie` (Rust); no longer port targets. See "Already Rust".
 - **Other wikidata-todo endpoints** (`dupe_finder`, `beacon`, `true_duplicates`, `user_edits`, `add_name_labels`, `sexer`, `firstnamebasis`, `new_items`, …): several use removed tables or scan everything; retire rather than port. Several of these are already Rust in `wikidata_todo_rs`.
@@ -84,7 +85,7 @@ Security:
 
 - [x] wikidata-terminator: ported on 2026-11-13; the SQL-injection note was already stale, and the new query builder validates language/type and uses bound SQL parameters. `main_p31` is seeded by the refresh job.
 - [ ] Wikidata Game: `distributed/api.php` `update_game`/`update_all_games` are unauthenticated and call every registered game's `desc` endpoint. Require auth or run only from cron. The shared game API is Rust, but the classic game's candidate logic is still PHP; both scheduled jobs still fail.
-- [x] tooltranslate: `store_translation`/`add_tool` do require OAuth, but `update_json` is unauthenticated and builds the output path from the tool name. A logged-in user can add a name with `../`; writes are limited to `toolinfo.json`/`<language>.json` but can overwrite static JSON. Responses also include SQL strings. Fix in PHP now (typed names, no SQL in output, CSRF) whether or not it is ported; 10 open issues (9 Codeberg + 1 WIKI) and 5 OAuth token errors/30d.
+- [x] tooltranslate: fixed in PHP on 2026-11-30. Tool and language names are slug-validated before they become paths, `update_json` uses the canonical tool name from the database, and all write modes (`update_json`, `add_tool`, `store_translation`, `update_languages`) require OAuth plus a CSRF token. Error display is off, and DB errors are logged server-side instead of returning SQL or error text. `tt.php` still calls `file_get_contents` without a timeout.
 
 Failing jobs:
 
