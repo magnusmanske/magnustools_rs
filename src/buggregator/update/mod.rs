@@ -144,6 +144,7 @@ async fn user_id(conn: &mut impl Queryable, name: &str, site: &str) -> Result<u6
 }
 
 static HEADING: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*={2,}\s*(.+?)\s*={2,}\s*$"));
+static COMMENT: LazyLock<Regex> = LazyLock::new(|| regex(r"(?s)<!--.*?-->"));
 static SIGNATURE_TIME: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(\d{2}):(\d{2}), (\d{1,2})\.* (\S+) (\d{4}) \([A-Z]+\)"));
 static URL: LazyLock<Regex> = LazyLock::new(|| regex(r"\bhttps?://[^\s()<>]+(?:\([\w\d]+\)|([^[:punct:]\s]|/))"));
@@ -167,9 +168,11 @@ fn sections(text: &str) -> Vec<(String, String)> {
 }
 
 /// When the comments were signed: `12:34, 5 May 2024 (UTC)`, also German.
+/// Comments are skipped, so a `DoNotArchiveUntil` date does not count as a reply.
 fn signature_times(wikitext: &str) -> Vec<NaiveDateTime> {
+    let wikitext = COMMENT.replace_all(wikitext, "");
     SIGNATURE_TIME
-        .captures_iter(wikitext)
+        .captures_iter(&wikitext)
         .filter_map(|c| {
             let number = |i: usize| c.get(i)?.as_str().parse::<u32>().ok();
             let month = month_number(c.get(4)?.as_str())?;
@@ -347,6 +350,13 @@ mod tests {
         let text = "a 12:34, 5 May 2024 (UTC) b 09:05, 17. Mär. 2025 (CET) c 10:00, 1 Foo 2024 (UTC)";
         let times: Vec<String> = signature_times(text).iter().map(format_time).collect();
         assert_eq!(times, vec!["2024-05-05 12:34:00", "2025-03-17 09:05:00"]);
+    }
+
+    #[test]
+    fn signatures_ignore_comments() {
+        let text = "<!-- [[User:DoNotArchiveUntil]] 22:26, 8 January 2035 (UTC) -->\nHi 12:34, 5 May 2024 (UTC)";
+        let times: Vec<String> = signature_times(text).iter().map(format_time).collect();
+        assert_eq!(times, vec!["2024-05-05 12:34:00"]);
     }
 
     #[test]
