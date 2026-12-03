@@ -186,9 +186,12 @@ and `jobs.yaml` schedules them on Toolforge. Service dashboard administration
 is `magnustools_rs dashboard add|rotate|enable|disable|list|reinfer`; the
 one-off duplicate cleanup is `magnustools_rs buggregator-dedupe`. The daily
 `terminator-refresh` job rebuilds the Wikidata Terminator's candidate index.
-The Buggregator update runs hourly; the rate-limited sources (GitHub,
-Codeberg, Toolhub, Wikidata and the Community Wishlist) are refreshed by the
-03:37 run. To run every source now, use `./buggregator_update.sh`.
+The Buggregator update runs hourly. Wiki talk pages are checked every run;
+GitHub is checked every hour when `github_token` (or `$GITHUB_TOKEN`) is set,
+otherwise with the other rate-limited sources (Codeberg, Toolhub, Wikidata and
+the Community Wishlist) at 03:37. A token raises GitHub's anonymous 60
+requests/hour limit to 5,000. To run every source now, use
+`./buggregator_update.sh`.
 
 Alerts go to `monitor.mail_to`. The `monitor` job covers tools without a
 dashboard service (a blocked bot, a web address that does not answer with

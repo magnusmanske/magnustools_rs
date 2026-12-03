@@ -14,7 +14,7 @@ use clap::Subcommand;
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Issues from talk pages, forges, Phabricator and the wishlist (hourly;
-    /// forges, Toolhub and the wishlist once a day).
+    /// Codeberg, Toolhub and the wishlist once a day; GitHub hourly with a token).
     BuggregatorUpdate {
         /// Run every source now, regardless of the hourly cadence.
         #[arg(long)]

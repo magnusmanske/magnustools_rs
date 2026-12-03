@@ -8,9 +8,10 @@ priorities.
 Issues come from wiki talk pages and filtered village-pump/wishlist sections
 (`WIKI`), from GitHub/Codeberg (`site` + `git_issue`), and from tasks on
 Magnus' public Phabricator profile (`PHABRICATOR`). The sources are re-imported
-by the hourly `buggregator-update` job (the forges, Toolhub and the wishlist
-are refreshed by the 03:37 run), so a close in Buggregator alone is not durable
-for a tracker issue that is still open upstream.
+by the hourly `buggregator-update` job (Codeberg, Toolhub and the wishlist are
+refreshed by the 03:37 run; GitHub is hourly when a token is configured), so a
+close in Buggregator alone is not durable for a tracker issue that is still
+open upstream.
 
 ## Hard rules
 

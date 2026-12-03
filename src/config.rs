@@ -45,6 +45,10 @@ pub struct Config {
     /// the v1 API needs a key, as keyless requests hit the shared quota.
     #[serde(default)]
     pub google_books_api_key: Option<String>,
+    /// GitHub API token for the issue sync. Without one, GitHub's anonymous
+    /// rate limit (60 requests/hour) applies. May also come from `$GITHUB_TOKEN`.
+    #[serde(default)]
+    pub github_token: Option<String>,
     /// Cached Wikisource DNB word counts, written by the old dnbtools job.
     #[serde(default = "default_dnb_wordcount_file")]
     pub dnb_wordcount_file: PathBuf,
@@ -148,6 +152,11 @@ impl Config {
             std::fs::read_to_string(path).with_context(|| format!("cannot read config file {}", path.display()))?;
         let mut config: Self =
             serde_json::from_str(&text).with_context(|| format!("invalid config file {}", path.display()))?;
+        config.github_token = config
+            .github_token
+            .or_else(|| std::env::var("GITHUB_TOKEN").ok())
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
         let dir = path.parent().unwrap_or(Path::new("."));
         config.public_html = config.public_html.map(|p| dir.join(p));
         config.flickr_key_file = config.flickr_key_file.map(|f| dir.join(f));
@@ -186,6 +195,12 @@ mod tests {
         assert_eq!(config.monitor.status_page, dir.path().join("tool_status.html"));
         assert_eq!(config.terminator_db.database, "{user}__terminator_p");
         assert!(config.telemetry.token.is_none());
+    }
+
+    #[test]
+    fn github_token_is_optional() {
+        let (config, _dir) = load(r#"{"github_token": "abc"}"#);
+        assert_eq!(config.unwrap().github_token.as_deref(), Some("abc"));
     }
 
     #[test]

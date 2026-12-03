@@ -125,6 +125,7 @@ struct ForgeRepo<'a> {
 /// no longer lists as open (the PHP version never closed any). A repository
 /// that fails is skipped, so it cannot keep the others from syncing.
 pub(super) async fn from_forge(state: &AppState, conn: &mut Conn, forge: Forge) -> Result<()> {
+    let token = matches!(forge, Forge::GitHub).then_some(state.config.github_token.as_deref()).flatten();
     let repos: Vec<(u64, String, u64)> =
         conn.exec("SELECT id, html_url, tool_id FROM git_repo WHERE repo_type=? ORDER BY id", (forge.site(),)).await?;
     for (id, html_url, tool_id) in repos {
@@ -132,7 +133,7 @@ pub(super) async fn from_forge(state: &AppState, conn: &mut Conn, forge: Forge) 
         if RETIRED_REPOS.contains(&repo.html_url) {
             continue;
         }
-        if let Err(e) = sync_repo(state, conn, forge, &repo).await {
+        if let Err(e) = sync_repo(state, conn, forge, &repo, token).await {
             tracing::warn!("{}: {e:#}", repo.html_url);
         }
     }
@@ -142,7 +143,13 @@ pub(super) async fn from_forge(state: &AppState, conn: &mut Conn, forge: Forge) 
 /// One repository: its open issues, then closing the stored ones it no longer
 /// lists. A single broken issue does not keep the rest, and the closures, from
 /// syncing.
-async fn sync_repo(state: &AppState, conn: &mut Conn, forge: Forge, repo: &ForgeRepo<'_>) -> Result<()> {
+async fn sync_repo(
+    state: &AppState,
+    conn: &mut Conn,
+    forge: Forge,
+    repo: &ForgeRepo<'_>,
+    token: Option<&str>,
+) -> Result<()> {
     if forge.is_archived(state, repo.html_url).await {
         tracing::info!("{}: repository archived; skipping", repo.html_url);
         return Ok(());
@@ -151,7 +158,7 @@ async fn sync_repo(state: &AppState, conn: &mut Conn, forge: Forge, repo: &Forge
         tracing::warn!("{}: cannot derive the issues endpoint; skipping", repo.html_url);
         return Ok(());
     };
-    let open = open_forge_issues(state, &url, page_size).await?;
+    let open = open_forge_issues(state, &url, page_size, token).await?;
     let mut open_numbers = HashSet::new();
     for json in &open {
         let Some(number) = json["number"].as_u64() else { continue };
@@ -309,19 +316,17 @@ async fn ensure_mapping(conn: &mut impl Queryable, issue_id: u64, site: &str, nu
 }
 
 /// All open issues (not pull requests), page by page.
-async fn open_forge_issues(state: &AppState, url: &str, page_size: usize) -> Result<Vec<Value>> {
+async fn open_forge_issues(state: &AppState, url: &str, page_size: usize, token: Option<&str>) -> Result<Vec<Value>> {
     /// A runaway pagination loop must not run forever.
     const MAX_PAGES: usize = 400;
     let mut issues = vec![];
     for page in 1..=MAX_PAGES {
         let request = format!("{url}&page={page}");
-        let response = state
-            .http
-            .get(&request)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
-            .await?
-            .error_for_status()?;
+        let mut builder = state.http.get(&request).header(reqwest::header::ACCEPT, "application/json");
+        if let Some(token) = token {
+            builder = builder.bearer_auth(token);
+        }
+        let response = builder.send().await?.error_for_status()?;
         let status = response.status();
         let text = response.text().await?;
         let json: Value = match serde_json::from_str(&text) {

@@ -3,7 +3,8 @@
 - name: buggregator-update
   command: job buggregator-update
   image: tool-magnustools/tool-magnustools:latest
-  # Hourly; the rate-limited sources run at 03:37 (see update/mod.rs).
+  # Hourly; the rate-limited sources run at 03:37, GitHub hourly with a token
+  # (see update/mod.rs).
   schedule: "37 * * * *"
   mount: all
   emails: onfailure

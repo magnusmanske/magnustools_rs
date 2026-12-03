@@ -2,9 +2,10 @@
 //! Phabricator and the Community Wishlist; tool data from Toolhub; and some
 //! tidying up. Each step runs even if an earlier one failed.
 //!
-//! The job runs hourly. Wiki talk pages are checked every run; the sources
-//! with strict upstream limits (GitHub, Toolhub, Wikidata, the wishlist) run
-//! once a day, and Phabricator every three hours.
+//! The job runs hourly. Wiki talk pages are checked every run; GitHub also
+//! runs hourly when a token is configured; the sources with strict upstream
+//! limits (Toolhub, Wikidata, the wishlist) run once a day, and Phabricator
+//! every three hours.
 
 mod forge;
 mod phabricator;
@@ -127,6 +128,7 @@ pub async fn update(state: &AppState, full: bool) -> Result<()> {
     let tools = ToolMatcher::load(&mut conn).await?;
     let hour = Utc::now().hour();
     let daily = full || hour == 3;
+    let github = daily || state.config.github_token.is_some();
     let phabricator = full || hour.is_multiple_of(3);
     let steps: [(&str, Result<()>); 8] = [
         ("wishlist", if daily { wishlist::discover(state, &mut conn, &tools).await } else { Ok(()) }),
@@ -135,7 +137,7 @@ pub async fn update(state: &AppState, full: bool) -> Result<()> {
             "Phabricator",
             if phabricator { phabricator::from_phabricator(state, &mut conn, &tools).await } else { Ok(()) },
         ),
-        ("GitHub", if daily { forge::from_forge(state, &mut conn, forge::Forge::GitHub).await } else { Ok(()) }),
+        ("GitHub", if github { forge::from_forge(state, &mut conn, forge::Forge::GitHub).await } else { Ok(()) }),
         ("Codeberg", if daily { forge::from_forge(state, &mut conn, forge::Forge::Codeberg).await } else { Ok(()) }),
         ("Toolhub", if daily { toolhub::toolhub(state, &mut conn).await } else { Ok(()) }),
         ("Wikidata tool items", if daily { toolhub::wikidata_tool_items(state, &mut conn).await } else { Ok(()) }),
