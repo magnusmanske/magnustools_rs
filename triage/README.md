@@ -73,9 +73,10 @@ repository while old issues still live on the old tracker.
 Build a list of closable issues with a reason each.
 
 **Tracker (`states.json`)**
-- `PHABRICATOR` issues have no upstream state here: close them in Buggregator
-  only (`"upstream": false`). Public Phabricator pages need no login, but also
-  offer no API for closing without a token.
+- `PHABRICATOR` issues are closed automatically once the task is resolved
+  upstream. Triage closes them in Buggregator only (`"upstream": false`);
+  public Phabricator pages need no login, but also offer no API for closing
+  without a token.
 - `state: closed` → close in Buggregator only (`"upstream": false`).
 - `state: open` and the issue is resolved, a duplicate, withdrawn, or not a
   real issue → close upstream and in Buggregator. Use `"completed"` or

@@ -255,7 +255,7 @@ fn new_forge_issue(forge: Forge, json: &Value, tool_id: u64, url: &str) -> NewIs
     let description = json["body"].as_str().unwrap_or_default().to_string();
     NewIssue {
         label: json["title"].as_str().unwrap_or_default().to_string(),
-        status: "OPEN".to_string(),
+        status: issue_status(json).to_string(),
         date_created: iso_time(&json["created_at"]),
         date_last: iso_time(&json["updated_at"]),
         site: forge.site(),
@@ -277,9 +277,9 @@ async fn update_forge_issue(conn: &mut Conn, issue_id: u64, forge: Forge, json: 
     // `IGNORE`: a repository rename can collide with another issue's old URL;
     // the mapping still identifies this one.
     tx.exec_drop(
-        "UPDATE IGNORE issue SET status='OPEN', label=?, url=?, description_text_id=?,
+        "UPDATE IGNORE issue SET status=?, label=?, url=?, description_text_id=?,
            date_last=COALESCE(GREATEST(date_last, ?), date_last, ?) WHERE id=?",
-        (db_label(title), url, description_id, updated.as_deref(), updated.as_deref(), issue_id),
+        (issue_status(json), db_label(title), url, description_id, updated.as_deref(), updated.as_deref(), issue_id),
     )
     .await?;
     for url in urls(description) {
@@ -340,7 +340,9 @@ async fn open_forge_issues(state: &AppState, url: &str, page_size: usize, token:
         };
         let count = batch.len();
         // Forgejo sets `pull_request` to null on issues; GitHub omits it.
-        issues.extend(batch.iter().filter(|i| is_issue(i)).cloned());
+        // The query asks for open issues, but a race can close one before the
+        // response is stored; never put that in the open set.
+        issues.extend(batch.iter().filter(|i| is_issue(i) && is_open(i)).cloned());
         if count < page_size {
             return Ok(issues);
         }
@@ -357,6 +359,19 @@ fn excerpt(text: &str) -> String {
 /// field for issues; Forgejo sets it to null.
 pub(super) fn is_issue(json: &Value) -> bool {
     json["pull_request"].is_null()
+}
+
+/// The issue's state as the database stores it. A missing `state` counts as
+/// open, so a forge response without it cannot close every stored issue.
+pub(super) fn issue_status(json: &Value) -> &'static str {
+    match json["state"].as_str() {
+        Some(state) if state.eq_ignore_ascii_case("closed") => "CLOSED",
+        _ => "OPEN",
+    }
+}
+
+fn is_open(json: &Value) -> bool {
+    issue_status(json) == "OPEN"
 }
 
 /// `2024-01-02T03:04:05Z` as the database writes it, in UTC.
@@ -413,6 +428,10 @@ mod tests {
         assert!(is_issue(&json!({"number": 1})), "GitHub omits `pull_request` for issues");
         assert!(is_issue(&json!({"pull_request": null})), "Forgejo sets it to null");
         assert!(!is_issue(&json!({"pull_request": {"url": "https://example.org"}})));
+        assert_eq!(issue_status(&json!({"state": "closed"})), "CLOSED");
+        assert_eq!(issue_status(&json!({"state": "open"})), "OPEN");
+        assert_eq!(issue_status(&json!({})), "OPEN", "a response without state must not close issues");
+        assert!(!is_open(&json!({"state": "closed"})));
 
         assert_eq!(iso_time(&json!("2024-01-02T03:04:05Z")).as_deref(), Some("2024-01-02 03:04:05"));
         assert_eq!(
@@ -444,6 +463,9 @@ mod tests {
         assert_eq!(issue.urls, vec!["https://example.org/a", "https://example.org/b"], "URLs are deduplicated");
         assert_eq!(issue.date_created.as_deref(), Some("2024-01-02 03:04:05"));
         assert_eq!(issue.date_last.as_deref(), Some("2024-01-03 04:05:06"));
+
+        let closed = new_forge_issue(Forge::GitHub, &json!({"state": "closed"}), 1, "https://github.com/o/r/issues/1");
+        assert_eq!(closed.status, "CLOSED");
 
         let minimal = new_forge_issue(Forge::GitHub, &json!({}), 1, "https://github.com/o/r/issues/1");
         assert_eq!(minimal.label, "");

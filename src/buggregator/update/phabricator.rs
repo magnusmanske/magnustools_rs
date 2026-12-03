@@ -137,12 +137,18 @@ fn html_text(html: &str) -> String {
     unescape_html(TAG.replace_all(html, " ").as_ref()).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A new issue only for an open task that names a tool. Closed tasks are not
+/// imported; a stored task that later closes is updated by `store_task`.
+fn should_create(task: &Task, tool: Option<u64>) -> bool {
+    task.status == "OPEN" && tool.is_some()
+}
+
 /// Creates an open task's issue, or updates a stored one (including closing it).
 async fn store_task(conn: &mut Conn, task: &Task, tool: Option<u64>) -> Result<()> {
     let known: Option<u64> =
         conn.exec_first("SELECT id FROM issue WHERE site='PHABRICATOR' AND url=?", (&task.url,)).await?;
     let Some(issue_id) = known else {
-        if task.status != "OPEN" || tool.is_none() {
+        if !should_create(task, tool) {
             return Ok(());
         }
         let issue = NewIssue {
@@ -231,6 +237,15 @@ mod tests {
     fn an_open_task_has_an_open_status() {
         let html = TASK.replace("Closed, Resolved", "Open, Needs Triage");
         assert_eq!(parse_task(&html, 440708).expect("task").status, "OPEN");
+    }
+
+    #[test]
+    fn only_open_tool_tasks_are_imported() {
+        let open = parse_task(&TASK.replace("Closed, Resolved", "Open"), 440708).expect("task");
+        let closed = parse_task(TASK, 440708).expect("task");
+        assert!(should_create(&open, Some(195)));
+        assert!(!should_create(&open, None));
+        assert!(!should_create(&closed, Some(195)));
     }
 
     #[test]
