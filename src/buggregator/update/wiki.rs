@@ -21,9 +21,20 @@ const IGNORED_SECTION_PREFIXES: &[&str] =
 
 /// Every section of the watched talk pages is an issue. Sections are
 /// refreshed on every run, so replies, dates and descriptions do not go stale.
-pub(super) async fn from_wiki_pages(state: &AppState, conn: &mut Conn, tools: &ToolMatcher) -> Result<()> {
-    let pages: Vec<(u64, String, String, Option<u64>, String)> =
-        conn.query("SELECT id, wiki, page, tool_hint, mode FROM wiki_page").await?;
+/// `all_modes` includes the filtered village-pump pages and wishlist
+/// proposals; the hourly runs only refresh the ordinary talk pages.
+pub(super) async fn from_wiki_pages(
+    state: &AppState,
+    conn: &mut Conn,
+    tools: &ToolMatcher,
+    all_modes: bool,
+) -> Result<()> {
+    let query = if all_modes {
+        "SELECT id, wiki, page, tool_hint, mode FROM wiki_page"
+    } else {
+        "SELECT id, wiki, page, tool_hint, mode FROM wiki_page WHERE mode='SECTIONS'"
+    };
+    let pages: Vec<(u64, String, String, Option<u64>, String)> = conn.query(query).await?;
     for (page_id, dbname, page, tool_hint, mode) in pages {
         let wiki = Wiki::from_dbname(&dbname)?;
         let text = mediawiki::page_wikitext(&state.http, &wiki, &page).await?.unwrap_or_default();

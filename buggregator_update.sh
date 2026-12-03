@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run the Buggregator update now, in the image the scheduled job uses, instead
-# of waiting for the 03:37 run. The one-off job gets a unique name so it never
-# collides with the schedule; it is removed after a successful run, and kept for
-# inspection if the run fails or times out.
+# of waiting for the next hourly run. `--full` includes the sources that the
+# hourly schedule only refreshes once a day. The one-off job gets a unique name
+# so it never collides with the schedule; it is removed after a successful run,
+# and kept for inspection if the run fails or times out.
 set -euo pipefail
 
 JOB=buggregator-update
@@ -15,7 +16,7 @@ echo "Running $JOB as $NAME (timeout ${WAIT}s)"
 
 status=0
 ssh login.toolforge.org "become magnustools toolforge-jobs run '$NAME' \
-  --command 'job $JOB' --image '$IMAGE' --mount all --wait $WAIT" || status=$?
+  --command 'job $JOB --full' --image '$IMAGE' --mount all --wait $WAIT" || status=$?
 
 ssh login.toolforge.org "become magnustools toolforge-jobs logs '$NAME' --last 200" || true
 

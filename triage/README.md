@@ -8,15 +8,16 @@ priorities.
 Issues come from wiki talk pages and filtered village-pump/wishlist sections
 (`WIKI`), from GitHub/Codeberg (`site` + `git_issue`), and from tasks on
 Magnus' public Phabricator profile (`PHABRICATOR`). The sources are re-imported
-by the daily `buggregator-update` job, so a close in Buggregator alone is not
-durable for a tracker issue that is still open upstream.
+by the hourly `buggregator-update` job (the forges, Toolhub and the wishlist
+are refreshed by the 03:37 run), so a close in Buggregator alone is not durable
+for a tracker issue that is still open upstream.
 
 ## Hard rules
 
 - **Check every issue individually.** Do not close on age alone; the
   2026-11-11 bulk close of 301 old wiki sections was reverted for that reason.
 - **Close tracker issues upstream too.** GitHub/Codeberg issues still open
-  upstream must be closed there as well, or the daily sync reopens them.
+  upstream must be closed there as well, or the next forge sync reopens them.
 - **Never edit wiki pages.** WIKI issues are closed in Buggregator only; the
   talk-page section stays as it is.
 - **Verify data corrections against Wikidata.** "The bot made this edit" is

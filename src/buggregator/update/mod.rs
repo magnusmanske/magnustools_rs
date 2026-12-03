@@ -1,6 +1,10 @@
-//! The daily buggregator update: issues from wiki talk pages, GitHub and
-//! Codeberg; tool data from Toolhub; and some tidying up. Each step runs
-//! even if an earlier one failed.
+//! The buggregator update: issues from wiki talk pages, GitHub, Codeberg,
+//! Phabricator and the Community Wishlist; tool data from Toolhub; and some
+//! tidying up. Each step runs even if an earlier one failed.
+//!
+//! The job runs hourly. Wiki talk pages are checked every run; the sources
+//! with strict upstream limits (GitHub, Toolhub, Wikidata, the wishlist) run
+//! once a day, and Phabricator every three hours.
 
 mod forge;
 mod phabricator;
@@ -18,7 +22,7 @@ use super::issues::text_id;
 use crate::regex;
 use crate::state::AppState;
 use anyhow::Result;
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc};
 use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
@@ -116,17 +120,25 @@ const BOT_INVOKERS: &[(&str, &[&str])] = &[
 
 pub(super) static MAINTAINER_SIGNATURE: LazyLock<Regex> = LazyLock::new(|| regex(r"\bMagnus[ _]Manske\b"));
 
-pub async fn update(state: &AppState) -> Result<()> {
+/// `full` runs every source now (manual runs); the scheduled hourly runs use
+/// the time-based cadence below.
+pub async fn update(state: &AppState, full: bool) -> Result<()> {
     let mut conn = state.tool_db.conn().await?;
     let tools = ToolMatcher::load(&mut conn).await?;
+    let hour = Utc::now().hour();
+    let daily = full || hour == 3;
+    let phabricator = full || hour.is_multiple_of(3);
     let steps: [(&str, Result<()>); 8] = [
-        ("wishlist", wishlist::discover(state, &mut conn, &tools).await),
-        ("wiki pages", wiki::from_wiki_pages(state, &mut conn, &tools).await),
-        ("Phabricator", phabricator::from_phabricator(state, &mut conn, &tools).await),
-        ("GitHub", forge::from_forge(state, &mut conn, forge::Forge::GitHub).await),
-        ("Codeberg", forge::from_forge(state, &mut conn, forge::Forge::Codeberg).await),
-        ("Toolhub", toolhub::toolhub(state, &mut conn).await),
-        ("Wikidata tool items", toolhub::wikidata_tool_items(state, &mut conn).await),
+        ("wishlist", if daily { wishlist::discover(state, &mut conn, &tools).await } else { Ok(()) }),
+        ("wiki pages", wiki::from_wiki_pages(state, &mut conn, &tools, daily).await),
+        (
+            "Phabricator",
+            if phabricator { phabricator::from_phabricator(state, &mut conn, &tools).await } else { Ok(()) },
+        ),
+        ("GitHub", if daily { forge::from_forge(state, &mut conn, forge::Forge::GitHub).await } else { Ok(()) }),
+        ("Codeberg", if daily { forge::from_forge(state, &mut conn, forge::Forge::Codeberg).await } else { Ok(()) }),
+        ("Toolhub", if daily { toolhub::toolhub(state, &mut conn).await } else { Ok(()) }),
+        ("Wikidata tool items", if daily { toolhub::wikidata_tool_items(state, &mut conn).await } else { Ok(()) }),
         ("maintenance", tidy::tidy(&mut conn, &tools).await),
     ];
     for (step, result) in steps {

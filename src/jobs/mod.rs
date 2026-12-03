@@ -13,8 +13,13 @@ use clap::Subcommand;
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Issues from talk pages, GitHub and Codeberg; Toolhub data; tidying up (daily).
-    BuggregatorUpdate,
+    /// Issues from talk pages, forges, Phabricator and the wishlist (hourly;
+    /// forges, Toolhub and the wishlist once a day).
+    BuggregatorUpdate {
+        /// Run every source now, regardless of the hourly cadence.
+        #[arg(long)]
+        full: bool,
+    },
     /// Only the tidying up of issues: dates, tools, closing old ones.
     BuggregatorMaintenance,
     /// Collapses duplicate issues, users, texts and links; dry run unless `--apply`.
@@ -71,7 +76,7 @@ pub async fn run(command: Command, state: &AppState) -> Result<()> {
     let mut conn = state.tool_db.conn().await?;
     let now = dashboard::now();
     match command {
-        Command::BuggregatorUpdate => update::update(state).await?,
+        Command::BuggregatorUpdate { full } => update::update(state, full).await?,
         Command::BuggregatorMaintenance => update::maintenance(&mut conn).await?,
         Command::BuggregatorDedupe { apply } => dedupe::run(&mut conn, apply).await?,
         Command::Toolhub => update::toolhub(state, &mut conn).await?,
