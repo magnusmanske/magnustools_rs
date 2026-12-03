@@ -31,7 +31,10 @@ pub(super) async fn discover(state: &AppState, conn: &mut Conn, tools: &ToolMatc
             if CLOSED_STATUSES.contains(&status.as_str()) {
                 continue;
             }
-            let Some(tool) = tools.find_strict(&format!("{title}\n{text}")) else { continue };
+            // A wish is about a tool when its title names it. Prose often
+            // mentions tools as examples ("Toolhub, PetScan, ..."), which is
+            // not a wish for that tool.
+            let Some(tool) = tools.find_strict(&title) else { continue };
             // A wish that is no longer about the tool keeps its issue; the
             // text is refreshed by the wiki step.
             conn.exec_drop(

@@ -54,7 +54,7 @@ pub(super) async fn from_phabricator(state: &AppState, conn: &mut Conn, tools: &
     for id in ids {
         match fetch_task(state, id).await {
             Ok(Some(task)) => {
-                let tool = tools.find(&format!("{}\n{}", task.label, task.description));
+                let tool = tools.find_strict(&format!("{}\n{}", task.label, task.description));
                 if let Err(e) = store_task(conn, &task, tool).await {
                     tracing::warn!("{}: {e:#}", task.url);
                 }

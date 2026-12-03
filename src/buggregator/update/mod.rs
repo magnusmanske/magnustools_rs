@@ -398,11 +398,21 @@ impl ToolMatcher {
     /// A match for a filtered scan: a tool URL, or a distinctive tool name.
     /// Generic names ("main", "papers") need the URL or a `tool_hint`.
     fn find_strict(&self, text: &str) -> Option<u64> {
-        if let Some(id) = self.find_url(&text.to_lowercase()) {
+        let lower = text.to_lowercase();
+        if let Some(id) = self.find_url(&lower) {
             return Some(id);
         }
-        let found: HashSet<u64> =
+        let mut found: HashSet<u64> =
             self.strict_matchers.iter().filter(|(re, _)| re.is_match(text)).map(|(_, id)| *id).collect();
+        // The bot account's aliases ("Mix'n'match", "mixnmatch", …) are the
+        // spellings people actually use.
+        for (name, aliases) in BOT_INVOKERS {
+            if aliases.iter().any(|alias| lower.contains(alias))
+                && let Some(id) = self.by_name(name)
+            {
+                found.insert(id);
+            }
+        }
         (found.len() == 1).then(|| found.into_iter().next()).flatten()
     }
 
@@ -433,9 +443,11 @@ impl ToolMatcher {
         (found.len() == 1).then(|| found.into_iter().next()).flatten()
     }
 
-    /// A section's tool on a page that only scans tool mentions.
+    /// A section's tool on a page that only scans tool mentions. The heading
+    /// is the strongest signal; a passing name in the body only counts with a
+    /// tool URL (a section titled "Survey" should not become an issue).
     fn filtered_tool(&self, label: &str, text: &str) -> Option<u64> {
-        self.find_strict(label).or_else(|| self.find_strict(text))
+        self.find_strict(label).or_else(|| self.find_url(&text.to_lowercase()))
     }
 
     /// A section's tool. A page owned by a tool uses its hint as the default;

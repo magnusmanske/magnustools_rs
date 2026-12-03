@@ -69,15 +69,28 @@ pub(super) async fn wikidata_tool_items(state: &AppState, conn: &mut Conn) -> Re
     let known: HashSet<String> =
         conn.query("SELECT value FROM tool_kv WHERE `key`='item'").await?.into_iter().collect();
     let query = "SELECT ?q { ?q wdt:P31 wd:Q20726407 ; wdt:P178 wd:Q13520818 }";
-    let json: Value = state
-        .http
-        .get("https://query.wikidata.org/sparql")
-        .query(&[("query", query), ("format", "json")])
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    // The public endpoint rate-limits bursts; a retry usually clears it. If it
+    // does not, this informational check can wait for the next daily run.
+    let mut response = None;
+    for attempt in 0..3 {
+        let current = state
+            .http
+            .get("https://query.wikidata.org/sparql")
+            .query(&[("query", query), ("format", "json")])
+            .send()
+            .await?;
+        if current.status() != reqwest::StatusCode::TOO_MANY_REQUESTS || attempt == 2 {
+            response = Some(current);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5 * (attempt + 1))).await;
+    }
+    let Some(response) = response else { return Ok(()) };
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        tracing::warn!("Wikidata tool items: rate limited; skipping this run");
+        return Ok(());
+    }
+    let json: Value = response.error_for_status()?.json().await?;
     for binding in json["results"]["bindings"].as_array().into_iter().flatten() {
         let q = binding["q"]["value"].as_str().and_then(|u| u.rsplit('/').next()).unwrap_or_default();
         if !q.is_empty() && !known.contains(q) {

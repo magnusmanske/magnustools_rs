@@ -17,7 +17,7 @@ use wikimisc::mysql_async::prelude::Queryable;
 /// Newsletter sections in a filtered venue mention tools without reporting a
 /// problem.
 const IGNORED_SECTION_PREFIXES: &[&str] =
-    &["wikidata weekly summary", "tech news", "wikimedia highlights", "newsletter"];
+    &["last month in technical changes", "newsletter", "tech news", "wikidata weekly summary", "wikimedia highlights"];
 
 /// Every section of the watched talk pages is an issue. Sections are
 /// refreshed on every run, so replies, dates and descriptions do not go stale.
@@ -39,12 +39,14 @@ pub(super) async fn from_wiki_pages(state: &AppState, conn: &mut Conn, tools: &T
                 continue;
             }
             // A village pump or wish page is mostly about other things; only
-            // mentions of one of the tools are issues. Generic names need a
-            // URL, and a page's own tool hint is always authoritative.
-            let tool = if matches!(mode.as_str(), "PAGE" | "TOOL_SECTIONS") {
-                tool_hint.or_else(|| tools.filtered_tool(&label, &wikitext))
-            } else {
-                tools.section_tool(&page, &label, &wikitext, tool_hint)
+            // mentions of one of the tools are issues. A wish carries its tool
+            // as a hint; a bot-request heading must name the tool; elsewhere a
+            // tool URL in the body is also evidence.
+            let tool = match mode.as_str() {
+                "PAGE" => tool_hint,
+                "TOOL_SECTIONS" if is_bot_requests(&page) => tools.find_strict(&label),
+                "TOOL_SECTIONS" => tools.filtered_tool(&label, &wikitext),
+                _ => tools.section_tool(&page, &label, &wikitext, tool_hint),
             };
             if matches!(mode.as_str(), "PAGE" | "TOOL_SECTIONS") && tool.is_none() {
                 continue;
@@ -109,6 +111,13 @@ pub(super) async fn from_wiki_pages(state: &AppState, conn: &mut Conn, tools: &T
         }
     }
     Ok(())
+}
+
+/// Bot-request pages mostly ask for a task to be run, so only a heading that
+/// names the tool is a tool issue.
+fn is_bot_requests(page: &str) -> bool {
+    let page = page.to_lowercase();
+    page.contains("bot request") || page.contains("bots/anfragen")
 }
 
 /// A whole page's issue label: the wish template's title, else its first
@@ -250,6 +259,13 @@ mod tests {
     fn wish_pages_use_the_template_title_and_description() {
         assert_eq!(page_label("Community Wishlist/W1", WISH), "Add Reading Lists");
         assert_eq!(page_description(WISH), "First line\nsecond line");
+    }
+
+    #[test]
+    fn bot_request_pages_are_recognised() {
+        assert!(is_bot_requests("Wikipedia:Bot requests"));
+        assert!(is_bot_requests("Wikipedia:Bots/Anfragen"));
+        assert!(!is_bot_requests("Wikipedia:Village pump (technical)"));
     }
 
     #[test]
