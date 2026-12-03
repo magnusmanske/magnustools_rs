@@ -3,10 +3,12 @@
 //! even if an earlier one failed.
 
 mod forge;
+mod phabricator;
 mod tidy;
 mod toolhub;
 mod webstatus;
 mod wiki;
+mod wishlist;
 
 pub use tidy::maintenance;
 pub use toolhub::toolhub;
@@ -26,6 +28,84 @@ use wikimisc::mysql_async::prelude::Queryable;
 /// Tool names too common to recognise a tool by.
 const IGNORE_TOOL_NAMES: &[&str] = &["data", "toolforge"];
 
+/// Names common enough that a passing mention is not evidence of the tool.
+/// This only affects the filtered village-pump/wishlist scans; a page that
+/// belongs to a tool uses its `tool_hint` instead.
+const GENERIC_TOOL_NAMES: &[&str] = &[
+    "alias",
+    "around",
+    "author sort",
+    "awarder",
+    "beacon",
+    "best cats",
+    "bong",
+    "cas",
+    "commons",
+    "compare lists",
+    "country stats",
+    "creator",
+    "data",
+    "deep insight",
+    "dynamic",
+    "familiar",
+    "files in category",
+    "filter done",
+    "gender",
+    "get article intro",
+    "get distinct authors",
+    "get item names",
+    "gnd",
+    "gulp",
+    "harvest templates",
+    "herding sheep",
+    "importer",
+    "index",
+    "ke",
+    "last changed items",
+    "legacy",
+    "linked items",
+    "logger",
+    "magpie",
+    "main",
+    "missing props",
+    "metronom",
+    "mobile game",
+    "new items",
+    "no information",
+    "not in the other language",
+    "out of sight",
+    "papers",
+    "pauken",
+    "pdf",
+    "picturesque",
+    "pipeline",
+    "project stats",
+    "projector",
+    "quest",
+    "quick counter",
+    "random image commons subcat",
+    "related properties",
+    "referee",
+    "relations",
+    "relator",
+    "resolver",
+    "sources",
+    "spacer",
+    "stats",
+    "structured data on commons",
+    "tabletop",
+    "the usual suspects",
+    "test",
+    "tour",
+    "transparent",
+    "tree",
+    "tusc",
+    "unused files",
+    "user edits",
+    "visual tool",
+    "what else?",
+];
+
 /// Tools that edit through a shared bot account. On a page without a tool
 /// hint, a section often names the invoking tool instead of the account, so
 /// these aliases are checked before the generic tool-name matcher.
@@ -39,8 +119,10 @@ pub(super) static MAINTAINER_SIGNATURE: LazyLock<Regex> = LazyLock::new(|| regex
 pub async fn update(state: &AppState) -> Result<()> {
     let mut conn = state.tool_db.conn().await?;
     let tools = ToolMatcher::load(&mut conn).await?;
-    let steps: [(&str, Result<()>); 6] = [
+    let steps: [(&str, Result<()>); 8] = [
+        ("wishlist", wishlist::discover(state, &mut conn, &tools).await),
         ("wiki pages", wiki::from_wiki_pages(state, &mut conn, &tools).await),
+        ("Phabricator", phabricator::from_phabricator(state, &mut conn, &tools).await),
         ("GitHub", forge::from_forge(state, &mut conn, forge::Forge::GitHub).await),
         ("Codeberg", forge::from_forge(state, &mut conn, forge::Forge::Codeberg).await),
         ("Toolhub", toolhub::toolhub(state, &mut conn).await),
@@ -249,31 +331,54 @@ fn page_subject(page: &str) -> &str {
     page.split_once(':').map_or(page, |(_, subject)| subject).split('/').next().unwrap_or_default().trim()
 }
 
+/// A tool URL without its scheme or trailing slash, for matching links in
+/// discussion text. Host-only tokens are short and lose against path tokens.
+fn url_token(url: &str) -> Option<String> {
+    let url = url.split(',').next_back()?.trim();
+    let parsed = url::Url::parse(url).ok()?;
+    let mut token = parsed.host_str()?.trim_start_matches("www.").to_lowercase();
+    let path = parsed.path().trim_end_matches('/');
+    token.push_str(path);
+    (token.len() >= 8).then_some(token)
+}
+
 /// Recognises tools by name in a text: when exactly one (unambiguous) tool name occurs.
 struct ToolMatcher {
     matchers: Vec<(Regex, u64)>,
+    strict_matchers: Vec<(Regex, u64)>,
+    urls: Vec<(String, u64)>,
     ids: BTreeMap<String, u64>,
 }
 
 impl ToolMatcher {
     async fn load(conn: &mut Conn) -> Result<Self> {
-        let tools: Vec<(u64, String)> = conn.query("SELECT id, name FROM tool").await?;
+        let tools: Vec<(u64, String, String, bool)> = conn.query("SELECT id, name, url, is_active FROM tool").await?;
+        let active_ids: HashSet<u64> = tools.iter().filter(|(.., active)| *active).map(|(id, ..)| *id).collect();
         let mut by_name: BTreeMap<String, Vec<u64>> = BTreeMap::new();
-        for (id, name) in tools {
-            by_name.entry(name.replace('_', " ").to_lowercase().trim().to_string()).or_default().push(id);
+        let mut ids = BTreeMap::new();
+        for (id, name, _, _) in &tools {
+            by_name.entry(name.replace('_', " ").to_lowercase().trim().to_string()).or_default().push(*id);
         }
         let mut matchers = vec![];
-        let mut ids = BTreeMap::new();
+        let mut strict_matchers = vec![];
         for (name, tool_ids) in by_name {
             if tool_ids.len() != 1 || name.is_empty() || IGNORE_TOOL_NAMES.contains(&name.as_str()) {
                 continue;
             }
             let Some(id) = tool_ids.first().copied() else { continue };
             let Ok(re) = Regex::new(&format!(r"(?i)\b{}\b", regex::escape(&name))) else { continue };
+            if active_ids.contains(&id) && !GENERIC_TOOL_NAMES.contains(&name.as_str()) {
+                strict_matchers.push((re.clone(), id));
+            }
             matchers.push((re, id));
             ids.insert(name, id);
         }
-        Ok(Self { matchers, ids })
+        let urls = tools
+            .iter()
+            .filter(|(.., active)| *active)
+            .filter_map(|(id, _, url, _)| url_token(url).map(|token| (token, *id)))
+            .collect();
+        Ok(Self { matchers, strict_matchers, urls, ids })
     }
 
     fn find(&self, text: &str) -> Option<u64> {
@@ -290,8 +395,31 @@ impl ToolMatcher {
         (found.len() == 1).then(|| found.into_iter().next()).flatten()
     }
 
+    /// A match for a filtered scan: a tool URL, or a distinctive tool name.
+    /// Generic names ("main", "papers") need the URL or a `tool_hint`.
+    fn find_strict(&self, text: &str) -> Option<u64> {
+        if let Some(id) = self.find_url(&text.to_lowercase()) {
+            return Some(id);
+        }
+        let found: HashSet<u64> =
+            self.strict_matchers.iter().filter(|(re, _)| re.is_match(text)).map(|(_, id)| *id).collect();
+        (found.len() == 1).then(|| found.into_iter().next()).flatten()
+    }
+
+    /// The tool whose URL is the longest one in the text. A host-only token
+    /// (`magnustools.toolforge.org`) loses against a path token
+    /// (`magnustools.toolforge.org/spacer`).
+    fn find_url(&self, text: &str) -> Option<u64> {
+        let matches: Vec<(usize, u64)> =
+            self.urls.iter().filter(|(token, _)| text.contains(token)).map(|(token, id)| (token.len(), *id)).collect();
+        let longest = matches.iter().map(|(len, _)| *len).max()?;
+        let ids: HashSet<u64> = matches.iter().filter(|(len, _)| *len == longest).map(|(_, id)| *id).collect();
+        (ids.len() == 1).then(|| ids.into_iter().next()).flatten()
+    }
+
     fn by_name(&self, name: &str) -> Option<u64> {
-        self.ids.get(name.replace('_', " ").to_lowercase().trim()).copied()
+        let key = name.replace('_', " ").to_lowercase();
+        self.ids.get(key.trim()).copied()
     }
 
     /// The tool that invoked a bot, when a talk-page section names one.
@@ -303,6 +431,11 @@ impl ToolMatcher {
             .filter_map(|(name, _)| self.by_name(name))
             .collect();
         (found.len() == 1).then(|| found.into_iter().next()).flatten()
+    }
+
+    /// A section's tool on a page that only scans tool mentions.
+    fn filtered_tool(&self, label: &str, text: &str) -> Option<u64> {
+        self.find_strict(label).or_else(|| self.find_strict(text))
     }
 
     /// A section's tool. A page owned by a tool uses its hint as the default;
@@ -429,6 +562,8 @@ mod tests {
     fn tool_names() {
         let matcher = ToolMatcher {
             matchers: vec![(regex(r"(?i)\bpetscan\b"), 1), (regex(r"(?i)\breasonator\b"), 2)],
+            strict_matchers: vec![],
+            urls: vec![],
             ids: BTreeMap::new(),
         };
         assert_eq!(matcher.find_excluding("PetScan is slow", None), Some(1));
@@ -439,6 +574,8 @@ mod tests {
     fn invoker_matcher() -> ToolMatcher {
         ToolMatcher {
             matchers: vec![(regex(r"(?i)\bpetscan\b"), 1)],
+            strict_matchers: vec![],
+            urls: vec![],
             ids: BTreeMap::from([("mix-n-match".to_string(), 195), ("sourcemd".to_string(), 220)]),
         }
     }
@@ -463,9 +600,27 @@ mod tests {
     }
 
     #[test]
+    fn strict_matches_urls_and_skips_generic_names() {
+        let matcher = ToolMatcher {
+            matchers: vec![],
+            strict_matchers: vec![(regex(r"(?i)\bpetscan\b"), 1)],
+            urls: vec![
+                ("magnustools.toolforge.org".to_string(), 161),
+                ("magnustools.toolforge.org/spacer".to_string(), 179),
+            ],
+            ids: BTreeMap::new(),
+        };
+        assert_eq!(matcher.find_strict("PetScan is broken"), Some(1));
+        assert_eq!(matcher.find_strict("https://magnustools.toolforge.org/spacer/"), Some(179));
+        assert_eq!(matcher.find_strict("the main page"), None);
+    }
+
+    #[test]
     fn section_tool_ignores_the_page_tool() {
         let matcher = ToolMatcher {
             matchers: vec![(regex(r"(?i)\breinheitsgebot\b"), 375)],
+            strict_matchers: vec![],
+            urls: vec![],
             ids: BTreeMap::from([("reinheitsgebot".to_string(), 375)]),
         };
         assert_eq!(matcher.section_tool("User talk:Reinheitsgebot", "Reinheitsgebot bug", "nothing", None), None);

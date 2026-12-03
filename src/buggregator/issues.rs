@@ -9,7 +9,8 @@ use wikimisc::mysql_async::{Conn, Params, Row, Value as Sql};
 
 pub const STATUSES: &[&str] = &["OPEN", "CLOSED"];
 /// BITBUCKET/GITLAB are kept for browsing legacy data, though imports are retired.
-pub const SITES: &[&str] = &["WIKI", "WIKIDATA", "GITHUB", "CODEBERG", "BITBUCKET", "GITLAB", "GITLAB_WMF", "TWITTER"];
+pub const SITES: &[&str] =
+    &["WIKI", "WIKIDATA", "GITHUB", "CODEBERG", "BITBUCKET", "GITLAB", "GITLAB_WMF", "PHABRICATOR", "TWITTER"];
 pub const PRIORITIES: &[&str] = &["HIGH", "NORMAL", "LOW"];
 pub const SORT_BY: &[&str] = &["label", "status", "date_created", "date_last", "site", "tool", "priority"];
 pub const MAX_LIMIT: u64 = 500;

@@ -5,10 +5,11 @@ Repeatable process for the open issues on
 can be closed, close them in Buggregator **and** on their git tracker, and set
 priorities.
 
-Issues come from wiki talk pages (`WIKI`) and from GitHub/Codeberg
-(`site` + `git_issue`). The sources are re-imported by the daily
-`buggregator-update` job, so a close in Buggregator alone is not durable for a
-tracker issue that is still open upstream.
+Issues come from wiki talk pages and filtered village-pump/wishlist sections
+(`WIKI`), from GitHub/Codeberg (`site` + `git_issue`), and from tasks on
+Magnus' public Phabricator profile (`PHABRICATOR`). The sources are re-imported
+by the daily `buggregator-update` job, so a close in Buggregator alone is not
+durable for a tracker issue that is still open upstream.
 
 ## Hard rules
 
@@ -70,6 +71,9 @@ repository while old issues still live on the old tracker.
 Build a list of closable issues with a reason each.
 
 **Tracker (`states.json`)**
+- `PHABRICATOR` issues have no upstream state here: close them in Buggregator
+  only (`"upstream": false`). Public Phabricator pages need no login, but also
+  offer no API for closing without a token.
 - `state: closed` → close in Buggregator only (`"upstream": false`).
 - `state: open` and the issue is resolved, a duplicate, withdrawn, or not a
   real issue → close upstream and in Buggregator. Use `"completed"` or
@@ -78,6 +82,9 @@ Build a list of closable issues with a reason each.
   check the new repository for the same title/behaviour before closing.
 
 **WIKI (`wiki.json`)**
+- `mode='TOOL_SECTIONS'` pages (village pumps, help desks, bot requests) only
+  import sections that name a tool. `mode='PAGE'` pages (Community Wishlist
+  proposals) are one issue each.
 - automated notifications, greetings, barnstars → not an issue;
 - an explicit "fixed", "works again", "thanks", "nevermind", or the reporter
   handled it → resolved;

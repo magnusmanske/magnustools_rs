@@ -155,13 +155,13 @@ async fn prepare(conn: &mut Conn) -> Result<()> {
     // Forge users are attributed from now on; the enums must know their sites.
     conn.query_drop(
         "ALTER TABLE `issue` MODIFY `site`
-         ENUM('WIKI','GITHUB','BITBUCKET','TWITTER','WIKIDATA','GITLAB','CODEBERG','GITLAB_WMF')
+         ENUM('WIKI','GITHUB','BITBUCKET','TWITTER','WIKIDATA','GITLAB','CODEBERG','GITLAB_WMF','PHABRICATOR')
          NOT NULL DEFAULT 'WIKI'",
     )
     .await?;
     conn.query_drop(
         "ALTER TABLE `user` MODIFY `site`
-         ENUM('WIKI','GITHUB','BITBUCKET','TWITTER','WIKIDATA','GITLAB','CODEBERG','GITLAB_WMF')
+         ENUM('WIKI','GITHUB','BITBUCKET','TWITTER','WIKIDATA','GITLAB','CODEBERG','GITLAB_WMF','PHABRICATOR')
          NOT NULL DEFAULT 'WIKI'",
     )
     .await?;

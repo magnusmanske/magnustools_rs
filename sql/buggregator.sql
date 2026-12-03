@@ -124,7 +124,7 @@ CREATE TABLE `issue` (
   `status` enum('OPEN','CLOSED') NOT NULL DEFAULT 'OPEN',
   `date_created` timestamp NULL DEFAULT NULL,
   `date_last` timestamp NULL DEFAULT NULL,
-  `site` enum('WIKI','GITHUB','BITBUCKET','TWITTER','WIKIDATA','GITLAB','CODEBERG','GITLAB_WMF') NOT NULL DEFAULT 'WIKI',
+  `site` enum('WIKI','GITHUB','BITBUCKET','TWITTER','WIKIDATA','GITLAB','CODEBERG','GITLAB_WMF','PHABRICATOR') NOT NULL DEFAULT 'WIKI',
   `url` varchar(255) NOT NULL,
   `description_text_id` int(11) unsigned DEFAULT NULL,
   `tool` int(11) unsigned DEFAULT NULL,
@@ -251,7 +251,7 @@ CREATE TABLE `url_issue` (
 CREATE TABLE `user` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `name` varchar(255) NOT NULL DEFAULT '',
-  `site` enum('WIKI','GITHUB','BITBUCKET','TWITTER','WIKIDATA','GITLAB','CODEBERG','GITLAB_WMF') NOT NULL DEFAULT 'WIKI',
+  `site` enum('WIKI','GITHUB','BITBUCKET','TWITTER','WIKIDATA','GITLAB','CODEBERG','GITLAB_WMF','PHABRICATOR') NOT NULL DEFAULT 'WIKI',
   PRIMARY KEY (`id`),
   UNIQUE KEY `name_site` (`name`,`site`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
@@ -286,6 +286,7 @@ CREATE TABLE `wiki_page` (
   `wiki` varchar(16) NOT NULL DEFAULT '',
   `page` varchar(255) NOT NULL DEFAULT '',
   `tool_hint` int(11) unsigned DEFAULT NULL,
+  `mode` enum('SECTIONS','TOOL_SECTIONS','PAGE') NOT NULL DEFAULT 'SECTIONS',
   PRIMARY KEY (`id`),
   UNIQUE KEY `wiki` (`wiki`,`page`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci

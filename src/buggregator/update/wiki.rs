@@ -14,40 +14,77 @@ use std::collections::HashSet;
 use wikimisc::mysql_async::Conn;
 use wikimisc::mysql_async::prelude::Queryable;
 
+/// Newsletter sections in a filtered venue mention tools without reporting a
+/// problem.
+const IGNORED_SECTION_PREFIXES: &[&str] =
+    &["wikidata weekly summary", "tech news", "wikimedia highlights", "newsletter"];
+
 /// Every section of the watched talk pages is an issue. Sections are
 /// refreshed on every run, so replies, dates and descriptions do not go stale.
 pub(super) async fn from_wiki_pages(state: &AppState, conn: &mut Conn, tools: &ToolMatcher) -> Result<()> {
-    let pages: Vec<(u64, String, String, Option<u64>)> =
-        conn.query("SELECT id, wiki, page, tool_hint FROM wiki_page").await?;
-    for (page_id, dbname, page, tool_hint) in pages {
+    let pages: Vec<(u64, String, String, Option<u64>, String)> =
+        conn.query("SELECT id, wiki, page, tool_hint, mode FROM wiki_page").await?;
+    for (page_id, dbname, page, tool_hint, mode) in pages {
         let wiki = Wiki::from_dbname(&dbname)?;
         let text = mediawiki::page_wikitext(&state.http, &wiki, &page).await?.unwrap_or_default();
-        for (label, wikitext) in sections(&text) {
+        let sections = match mode.as_str() {
+            // A single discussion page, such as a Community Wishlist proposal.
+            "PAGE" => vec![(page_label(&page, &text), text.clone())],
+            _ => sections(&text),
+        };
+        for (label, wikitext) in sections {
+            let lower_label = label.to_lowercase();
+            if mode == "TOOL_SECTIONS" && IGNORED_SECTION_PREFIXES.iter().any(|prefix| lower_label.starts_with(prefix))
+            {
+                continue;
+            }
+            // A village pump or wish page is mostly about other things; only
+            // mentions of one of the tools are issues. Generic names need a
+            // URL, and a page's own tool hint is always authoritative.
+            let tool = if matches!(mode.as_str(), "PAGE" | "TOOL_SECTIONS") {
+                tool_hint.or_else(|| tools.filtered_tool(&label, &wikitext))
+            } else {
+                tools.section_tool(&page, &label, &wikitext, tool_hint)
+            };
+            if matches!(mode.as_str(), "PAGE" | "TOOL_SECTIONS") && tool.is_none() {
+                continue;
+            }
             // `date_last` is a SQL timestamp; mysql_common does not convert
             // its `Date` value to `String`, so format it in SQL for the
             // textual comparison in `reopen_on_reply`.
-            let known: Option<(u64, String, Option<String>)> = conn
-                .exec_first(
+            // A whole page has one issue; its heading may change without
+            // creating a second issue, so it is found by the page mapping.
+            let known: Option<(u64, String, Option<String>)> = if mode == "PAGE" {
+                conn.exec_first(
+                    "SELECT issue.id, issue.status, DATE_FORMAT(issue.date_last, '%Y-%m-%d %H:%i:%s')
+                     FROM issue JOIN wiki_issue ON issue_id=issue.id
+                     WHERE site='WIKI' AND wiki_page_id=?",
+                    (page_id,),
+                )
+                .await?
+            } else {
+                conn.exec_first(
                     "SELECT issue.id, issue.status, DATE_FORMAT(issue.date_last, '%Y-%m-%d %H:%i:%s')
                      FROM issue JOIN wiki_issue ON issue_id=issue.id
                      WHERE site='WIKI' AND label=? AND wiki_page_id=?",
                     (db_label(&label), page_id),
                 )
-                .await?;
+                .await?
+            };
             let times = signature_times(&wikitext);
+            let url = if mode == "PAGE" {
+                format!("https://{}/wiki/{}", wiki.host(), wiki_urlencode(&page))
+            } else {
+                format!("https://{}/wiki/{}#{}", wiki.host(), wiki_urlencode(&page), wiki_urlencode(&label))
+            };
             let issue = NewIssue {
-                url: db_url(&format!(
-                    "https://{}/wiki/{}#{}",
-                    wiki.host(),
-                    wiki_urlencode(&page),
-                    wiki_urlencode(&label)
-                )),
-                tool: tools.section_tool(&page, &label, &wikitext, tool_hint),
+                url: db_url(&url),
+                tool,
                 status: "OPEN".to_string(),
                 date_created: times.iter().min().map(format_time),
                 date_last: times.iter().max().map(format_time),
                 site: "WIKI",
-                description: trim_markup(&wikitext),
+                description: if mode == "PAGE" { page_description(&wikitext) } else { trim_markup(&wikitext) },
                 users: wiki_users(&wikitext),
                 urls: urls(&wikitext),
                 label,
@@ -72,6 +109,49 @@ pub(super) async fn from_wiki_pages(state: &AppState, conn: &mut Conn, tools: &T
         }
     }
     Ok(())
+}
+
+/// A whole page's issue label: the wish template's title, else its first
+/// heading, else the page title.
+fn page_label(page: &str, text: &str) -> String {
+    wish_value(text, "title")
+        .map(|title| trim_markup(&title).trim().to_string())
+        .filter(|title| !title.is_empty())
+        .or_else(|| sections(text).into_iter().next().map(|(label, _)| label).filter(|label| !label.is_empty()))
+        .unwrap_or_else(|| page.to_string())
+}
+
+/// A whole page's description: the wish template's description, else the
+/// page text with markup removed.
+fn page_description(text: &str) -> String {
+    wish_value(text, "description")
+        .map(|description| trim_markup(&description).trim().to_string())
+        .filter(|description| !description.is_empty())
+        .unwrap_or_else(|| trim_markup(text))
+}
+
+/// A named parameter of a `{{#CommunityRequests: wish ...}}` template. Values
+/// may span lines; a line starting with `|` or `}}` ends the value.
+pub(super) fn wish_value(text: &str, key: &str) -> Option<String> {
+    let mut value: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim_start();
+        if let Some(rest) = line.strip_prefix('|') {
+            match rest.split_once('=') {
+                Some((name, rest)) if name.trim().eq_ignore_ascii_case(key) => {
+                    value = Some(rest.trim().to_string());
+                }
+                _ if value.is_some() => break,
+                _ => {}
+            }
+        } else if line.starts_with("}}") {
+            break;
+        } else if let Some(value) = value.as_mut() {
+            value.push('\n');
+            value.push_str(line);
+        }
+    }
+    value.map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
 }
 
 /// Refreshes a known wiki issue without touching its status (closing is
@@ -156,4 +236,25 @@ async fn reopen_on_reply(
         issues::set_status(conn, issue_id, "OPEN", MAINTAINER).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WISH: &str = "{{#CommunityRequests: wish\n| status = open\n\
+        | title = <translate><!--T:1--> Add [[Reading Lists]]</translate>\n\
+        | description = First line\nsecond line\n| proposer = Example\n}}";
+
+    #[test]
+    fn wish_pages_use_the_template_title_and_description() {
+        assert_eq!(page_label("Community Wishlist/W1", WISH), "Add Reading Lists");
+        assert_eq!(page_description(WISH), "First line\nsecond line");
+    }
+
+    #[test]
+    fn a_plain_page_falls_back_to_its_page_name() {
+        assert_eq!(page_label("Talk:Example", "== A heading ==\ntext"), "A heading");
+        assert_eq!(page_label("Talk:Example", "text"), "Talk:Example");
+    }
 }

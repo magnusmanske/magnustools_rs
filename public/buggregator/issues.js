@@ -10,6 +10,7 @@ const issue_ui = {
 		BITBUCKET : 'Bitbucket' ,
 		GITLAB : 'GitLab' ,
 		GITLAB_WMF : 'GitLab (WMF)' ,
+		PHABRICATOR : 'Phabricator' ,
 		TWITTER : 'Twitter' ,
 	} ,
 
@@ -20,6 +21,7 @@ const issue_ui = {
 		GITHUB : 'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c6/Font_Awesome_5_brands_github-square.svg/120px-Font_Awesome_5_brands_github-square.svg.png' ,
 		CODEBERG : 'https://upload.wikimedia.org/wikipedia/commons/thumb/9/9a/Codeberg_logo.svg/120px-Codeberg_logo.svg.png' ,
 		BITBUCKET : 'https://upload.wikimedia.org/wikipedia/commons/thumb/0/0e/Bitbucket-blue-logomark-only.svg/120px-Bitbucket-blue-logomark-only.svg.png' ,
+		PHABRICATOR : 'https://upload.wikimedia.org/wikipedia/commons/thumb/1/10/Wikimedia_Phabricator_logo_unpadded.svg/120px-Wikimedia_Phabricator_logo_unpadded.svg.png' ,
 	} ,
 
 	STATUSES : {
