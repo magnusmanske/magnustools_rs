@@ -144,11 +144,7 @@ def wiki_sections(issues):
             continue
         wanted = normalize(issue["label"])
         fragment = normalize(urllib.parse.unquote(split.fragment))
-        section = None
-        for heading, text in sections(info["wikitext"]):
-            if normalize(heading) in (wanted, fragment) or (wanted and normalize(heading).startswith(wanted[:40])):
-                section = {"heading": heading, "text": text[:60000]}
-                break
+        section = find_section(sections(info["wikitext"]), wanted, fragment)
         result[issue["id"]] = {"host": split.netloc, "page": page, "fragment": split.fragment,
                                "section": section}
     return result
@@ -185,6 +181,22 @@ def sections(wikitext):
     if current:
         found.append(current)
     return [(heading, text) for heading, text in found]
+
+
+def find_section(found, wanted, fragment):
+    """The section behind an issue label/fragment, preferring an exact heading.
+
+    Short labels such as "PetScan" would otherwise match an earlier
+    "Petscan is down" section and attach the issue to the wrong thread.
+    """
+    prefix = None
+    for heading, text in found:
+        name = normalize(heading)
+        if name in (wanted, fragment):
+            return {"heading": heading, "text": text[:60000]}
+        if prefix is None and wanted and name.startswith(wanted[:40]):
+            prefix = {"heading": heading, "text": text[:60000]}
+    return prefix
 
 
 def normalize(text):
