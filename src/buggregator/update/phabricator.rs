@@ -26,7 +26,10 @@ const MAX_DESCRIPTION: usize = 50_000;
 static TASK_LINK: LazyLock<Regex> = LazyLock::new(|| regex(r#"href="/T(\d+)"#));
 static TITLE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?s)<title>(.*?)</title>"));
 static HEADER: LazyLock<Regex> = LazyLock::new(|| regex(r"(?s)phui-header-subheader(.{0,2000})"));
-static STATUS: LazyLock<Regex> = LazyLock::new(|| regex(r#"(?s)class="phui-tag-core[^"]*"[^>]*>(.*?)</span>"#));
+/// The status tag wraps its icon in a nested `<span>`, so skip that before
+/// capturing the visible status text (`Closed, Resolved`, `Open`, …).
+static STATUS: LazyLock<Regex> =
+    LazyLock::new(|| regex(r#"(?s)class="phui-tag-core[^"]*"[^>]*>\s*(?:<span[^>]*>.*?</span>)?(.*?)</span>"#));
 static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| regex(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \(UTC\+0\)"));
 static AUTHOR: LazyLock<Regex> = LazyLock::new(|| regex(r"(?s)Authored By(.{0,3000})"));
 static PERSON: LazyLock<Regex> = LazyLock::new(|| regex(r#"phui-link-person"[^>]*>([^<]+)<"#));
@@ -215,7 +218,7 @@ mod tests {
     use super::*;
 
     const TASK: &str = r#"<title>⚓ T440708 Mix&#039;n&#039;match: Temporary DB size increase</title>
-        <div class="phui-header-subheader"><span class="phui-tag-core ">Closed, Resolved</span></div>
+        <div class="phui-header-subheader"><span class="phui-tag-view"><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-check-square-o" aria-hidden="true"></span>Closed, Resolved</span></span></div>
         <span class="print-only">2026-10-09 13:07:01 (UTC+0)</span>
         <span class="print-only">2026-10-15 14:41:12 (UTC+0)</span>
         <div class="phui-curtain-panel-header">Authored By</div>
@@ -231,6 +234,14 @@ mod tests {
         assert_eq!(task.date_last.as_deref(), Some("2026-10-15 14:41:12"));
         assert_eq!(task.user.as_deref(), Some("magnusmanske"));
         assert_eq!(task.description, "Mix'n'match is the second-largest toolsdb user.");
+    }
+
+    #[test]
+    fn a_status_icon_does_not_hide_the_status_text() {
+        let html = r#"<title>⚓ T1 Example</title>
+            <div class="phui-header-subheader"><span class="phui-tag-core ">
+            <span class="visual-only phui-icon-view phui-font-fa fa-check-square-o" aria-hidden="true"></span>Closed, Resolved</span></div>"#;
+        assert_eq!(parse_task(html, 1).expect("task").status, "CLOSED");
     }
 
     #[test]
