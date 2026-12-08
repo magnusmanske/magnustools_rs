@@ -48,12 +48,8 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 5. **Bounded concurrency** is written three different ways (an `in_flight` loop in `map2wp.rs:228-258`, a `JoinSet` per chunk in `metronom.rs` and `wp_data_url.rs`). Add one helper (`futures::stream::buffer_unordered`, which needs the `futures` crate, or `JoinSet` + `Semaphore`) and use it for the P3 concurrency items.
 
 ### Near-duplicate modules
-- `newpages.rs` and `shortpages.rs`: same request fields, namespace parsing, `namespace_condition` SQL and pager URL builder. Extract a shared module, as `sighting.rs` does for the sighting tools.
-- `cas.rs` and `isin.rs`: the same "cached `page_html` per host, then fill placeholders" logic.
-- `deep_insight.rs:152-170` and `deep_out_of_sight.rs:318-340`: near-identical `rss()` builders and diff formatting. Move them into `sighting`.
-- `isbn2wiki.rs:226-290`: three citation builders that differ only in field names. Use a table per `Format`.
-- Buggregator: the "upsert url_issue and user_issue with CREATOR precedence" block is copied 4 times (`update/mod.rs:190-210`, `wiki.rs:201-221`, `forge.rs:285-301`, `phabricator.rs:195-211`), and the copies have already drifted. The "maintainer had the last word" check appears in both `wiki.rs:253` and `tidy.rs:65`.
-- Small copies: `text_or` and `category_title` (`not_in_the_other_language` / `usualsuspects`); the sort "by count descending, then title" written 8 times; `wiki2playlist::display_title` shadows `replicas::display_title`; whitespace collapsing (`makeref`, `multidesc`, while `map2wp::collapse_whitespace` exists); query strings built by hand with `percent_encode` in `newpages`, `shortpages` and `no_information`.
+- Buggregator: the "maintainer had the last word" check appears in both `wiki.rs:253` and `tidy.rs:65`.
+- Small copies: `text_or` and `category_title` (`not_in_the_other_language` / `usualsuspects`); the sort "by count descending, then title" written 8 times.
 
 ### Types ("parse, don't validate")
 - `terminator/mod.rs:107-139`: one `Request` struct with 17 mostly optional fields serves search, OAuth, edit and the API. Split it into `SearchRequest` and `EditRequest`.
