@@ -51,9 +51,5 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 - Buggregator: the "maintainer had the last word" check appears in both `wiki.rs:253` and `tidy.rs:65`.
 - Small copies: `text_or` and `category_title` (`not_in_the_other_language` / `usualsuspects`); the sort "by count descending, then title" written 8 times.
 
-### Types ("parse, don't validate")
-- `terminator/mod.rs:107-139`: one `Request` struct with 17 mostly optional fields serves search, OAuth, edit and the API. Split it into `SearchRequest` and `EditRequest`.
-- `wiki_todo.rs:207-325, 486-633`: `analyze` is about 120 lines, and the `check_*` functions take 7–12 parameters (`#[allow(clippy::too_many_arguments)]`). Bundle them into an `Article` struct.
-
 ### Minor
 - `buggregator/dedupe.rs:221-263`: collapsing duplicates throws away the duplicate's manually set tool and priority. This is a one-off tool that has already been run, so it only matters if it is run again.
