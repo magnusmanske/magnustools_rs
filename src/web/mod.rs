@@ -57,6 +57,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(legacy::routes())
         .fallback_service(static_files)
         .layer(header_layer(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
+        // The tools never need to be embedded; refusing frames also protects the
+        // same-origin check on write endpoints from clickjacking.
+        .layer(header_layer(header::X_FRAME_OPTIONS, "DENY"))
         .layer(header_layer(header::REFERRER_POLICY, "strict-origin-when-cross-origin"));
     let router = wikimisc::server::timeout(router, REQUEST_TIMEOUT, StatusCode::GATEWAY_TIMEOUT);
     let router = wikimisc::server::standard_layers(router);
@@ -169,6 +172,7 @@ mod tests {
         assert_eq!(css.status.as_u16(), 200);
         assert_eq!(css.headers["content-type"], "text/css; charset=utf-8");
         assert_eq!(css.headers["x-content-type-options"], "nosniff");
+        assert_eq!(css.headers["x-frame-options"], "DENY");
     }
 
     #[tokio::test]

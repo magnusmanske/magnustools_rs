@@ -81,7 +81,9 @@ fn category_title(input: &str) -> String {
 }
 
 fn parse_start(value: Option<&str>) -> usize {
-    value.and_then(|value| value.trim().parse().ok()).unwrap_or(0)
+    // There are never more rows than `MAX_OUTPUT`, so a larger start is clamped
+    // both to avoid scanning and to keep `start + limit` from overflowing.
+    value.and_then(|value| value.trim().parse().ok()).unwrap_or(0).min(MAX_OUTPUT)
 }
 
 fn parse_limit(value: Option<&str>) -> usize {
@@ -293,7 +295,7 @@ pub async fn handler(
             true => 0,
             false => start + 1,
         };
-        let last = start + rows.len();
+        let last = start.saturating_add(rows.len());
         results = Some(Results {
             rows,
             first,
@@ -318,7 +320,8 @@ async fn category_pages(
     category: &str,
     depth: u32,
 ) -> Result<(Vec<String>, bool), AppError> {
-    let pages = state.replicas.pages_in_tree(wiki, category, depth, 0).await?;
+    // One more than needed, to know whether the tree is larger.
+    let pages = state.replicas.some_pages_in_tree(wiki, category, depth, 0, Some(MAX_CATEGORY_PAGES + 1)).await?;
     let mut pages: Vec<String> = pages.into_iter().map(|page| display_title(&page)).collect();
     pages.sort();
     pages.dedup();
@@ -434,7 +437,7 @@ async fn fetch_matches(
     let total = rows.len();
     let capped = total > MAX_OUTPUT;
     rows.truncate(MAX_OUTPUT);
-    let has_next = !all && total > start + limit;
+    let has_next = !all && total > start.saturating_add(limit);
     let rows = if all { rows } else { rows.into_iter().skip(start).take(limit).collect() };
     Ok(Fetch { rows, has_next, capped })
 }
@@ -503,7 +506,7 @@ fn make_pager(form: &Form, start: usize, limit: usize, has_next: bool) -> Pager 
     };
     Pager::previous_next(
         (start > 0).then(|| link(start.saturating_sub(limit))),
-        has_next.then(|| link(start + limit)),
+        has_next.then(|| link(start.saturating_add(limit))),
         "Previous",
         "Next",
     )

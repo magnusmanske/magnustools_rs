@@ -42,12 +42,17 @@ static CLIENT: LazyLock<reqwest::Result<reqwest::Client>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent(crate::state::USER_AGENT)
         .dns_resolver(Arc::new(PublicOnly))
+        // A proxy from the environment would resolve the host itself and could
+        // reach internal addresses, bypassing `PublicOnly`.
+        .no_proxy()
         .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             let public = host_is_public(attempt.url().host());
             match (attempt.previous().len() >= MAX_REDIRECTS, public) {
                 (false, true) => attempt.follow(),
-                _ => attempt.stop(),
+                // Stop with an error: a stopped redirect would hand back the 3xx
+                // body, and callers use that as the downloaded file.
+                _ => attempt.error(std::io::Error::other("refusing to follow the redirect")),
             }
         }))
         .build()
@@ -91,7 +96,7 @@ pub async fn download(url: &str, max_bytes: u64) -> Result<(tempfile::NamedTempF
 fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
-            let [a, b, ..] = ip.octets();
+            let [a, b, c, _] = ip.octets();
             !(ip.is_private()
                 || ip.is_loopback()
                 || ip.is_link_local()
@@ -100,9 +105,11 @@ fn is_public(ip: IpAddr) -> bool {
                 || ip.is_unspecified()
                 || a == 0
                 || (a == 100 && (64..128).contains(&b))
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 198 && (b == 18 || b == 19))
                 || a >= 224)
         }
-        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+        IpAddr::V6(ip) => match embedded_ipv4(ip) {
             Some(v4) => is_public(IpAddr::V4(v4)),
             None => {
                 let first = ip.segments()[0];
@@ -114,6 +121,27 @@ fn is_public(ip: IpAddr) -> bool {
             }
         },
     }
+}
+
+/// The IPv4 address an IPv6 address routes to, if any: IPv4-mapped
+/// (`::ffff:a.b.c.d`), IPv4-compatible (`::a.b.c.d`), 6to4 (`2002::/16`) and
+/// NAT64 (`64:ff9b::/96`). These must be classified by the embedded address.
+fn embedded_ipv4(ip: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return Some(v4);
+    }
+    let [a, b, c, d, e, f, g, h] = ip.segments();
+    let v4 = |g: u16, h: u16| std::net::Ipv4Addr::new((g >> 8) as u8, g as u8, (h >> 8) as u8, h as u8);
+    if [a, b, c, d, e, f] == [0; 6] {
+        return Some(v4(g, h));
+    }
+    if a == 0x2002 {
+        return Some(v4(b, c));
+    }
+    if [a, b, c, d, e, f] == [0x0064, 0xff9b, 0, 0, 0, 0] {
+        return Some(v4(g, h));
+    }
+    None
 }
 
 #[cfg(test)]
@@ -132,7 +160,7 @@ mod tests {
 
     #[test]
     fn public_addresses() {
-        for public in ["8.8.8.8", "208.80.154.224", "2620:0:861:ed1a::1"] {
+        for public in ["8.8.8.8", "208.80.154.224", "2620:0:861:ed1a::1", "64:ff9b::808:808", "2002:0808:0808::1"] {
             assert!(is_public(public.parse().unwrap()), "{public}");
         }
         for private in [
@@ -143,10 +171,16 @@ mod tests {
             "169.254.169.254",
             "100.64.0.1",
             "0.0.0.0",
+            "192.0.0.1",
+            "198.18.0.1",
+            "198.19.255.255",
             "::1",
             "fd00::1",
             "fe80::1",
             "::ffff:10.0.0.1",
+            "::10.0.0.1",
+            "64:ff9b::a00:1",
+            "2002:0a00:0001::1",
         ] {
             assert!(!is_public(private.parse().unwrap()), "{private}");
         }

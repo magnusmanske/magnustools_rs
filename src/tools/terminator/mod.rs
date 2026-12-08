@@ -32,6 +32,8 @@ const SESSION: Session = Session { name: "terminator_auth", path: "/wikidata-ter
 const MAX_TERM_LENGTH: usize = 250;
 const DEFAULT_MAX_RESULTS: usize = 50;
 const MAX_RESULTS: usize = 500;
+/// Deep pagination beyond this is not useful and would scan the replica.
+const MAX_OFFSET: usize = 1_000_000;
 const MAX_LANGUAGES: usize = 20;
 /// Languages for which labels and descriptions are loaded for display.
 const DISPLAY_LANGUAGES: usize = 12;
@@ -148,7 +150,7 @@ impl Request {
     }
 
     fn offset(&self) -> usize {
-        self.offset.as_deref().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+        self.offset.as_deref().and_then(|n| n.trim().parse().ok()).unwrap_or(0).min(MAX_OFFSET)
     }
 
     fn search_type(&self) -> SearchType {
@@ -652,8 +654,10 @@ fn edit_from_request(request: &Request) -> Result<Edit, String> {
 
 async fn apply_edit(oauth: &OAuth, token: &Token, edit: &Edit) -> Result<(), String> {
     let api = Wiki::wikidata().api_url();
-    let tokens =
-        oauth.api(&api, Some(token), &[("action", "query"), ("meta", "tokens")]).await.map_err(|e| format!("{e:#}"))?;
+    let tokens = oauth.api(&api, Some(token), &[("action", "query"), ("meta", "tokens")]).await.map_err(|e| {
+        tracing::warn!("terminator: token request failed: {e:#}");
+        "Could not get an edit token".to_string()
+    })?;
     let csrf =
         tokens["query"]["tokens"]["csrftoken"].as_str().ok_or_else(|| "Could not get an edit token".to_string())?;
     let action = match edit.term {
@@ -680,7 +684,10 @@ async fn apply_edit(oauth: &OAuth, token: &Token, edit: &Edit) -> Result<(), Str
             ],
         )
         .await
-        .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| {
+            tracing::warn!("terminator: edit failed: {e:#}");
+            "The edit failed".to_string()
+        })?;
     if let Some(error) = answer.get("error") {
         let info = error["info"].as_str().unwrap_or("The edit failed");
         return Err(info.to_string());

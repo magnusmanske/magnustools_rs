@@ -73,7 +73,7 @@ pub async fn run(state: &AppState, params: &SearchParams) -> Result<Search, AppE
         out.tier = Some("precomputed");
         out.results = run_precomputed(state, params, exclude_p31.as_deref(), &mut out.note).await?;
     }
-    out.offset = params.offset + out.results.len();
+    out.offset = params.offset.saturating_add(out.results.len());
     Ok(out)
 }
 

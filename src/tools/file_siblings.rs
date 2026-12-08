@@ -354,10 +354,11 @@ fn thumbnail(wiki: &Wiki, file: &str, sizes: &HashMap<String, (u32, u32)>) -> Th
         thumb.label = format!("???{}", display_title(file));
         return thumb;
     }
+    // The products can overflow `u32` for large images, so scale in `u64`.
     let (width, height) = if width > height {
-        (THUMB_SIZE, height * THUMB_SIZE / width)
+        (THUMB_SIZE, (u64::from(height) * u64::from(THUMB_SIZE) / u64::from(width)) as u32)
     } else {
-        (width * THUMB_SIZE / height, THUMB_SIZE)
+        ((u64::from(width) * u64::from(THUMB_SIZE) / u64::from(height)) as u32, THUMB_SIZE)
     };
     let mut src = format!("//{}/wiki/Special:Redirect/file/{}", wiki.host(), wiki_urlencode(file));
     if !file.to_lowercase().ends_with(".gif") {

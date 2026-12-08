@@ -81,19 +81,24 @@ pub fn extract_seed(user_sparql: &str) -> Result<(String, String), &'static str>
 }
 
 fn find_keyword(text: &str, keyword: &str) -> Option<usize> {
-    let lower = text.to_lowercase();
-    let bytes = lower.as_bytes();
-    let keyword_bytes = keyword.as_bytes();
-    let mut index = 0;
-    while let Some(found) = lower[index..].find(keyword) {
-        let start = index + found;
+    // Match ASCII-case-insensitively on the original string, so the returned
+    // byte index is always a character boundary of `text`. (Lower-casing can
+    // change the byte length, e.g. `İ` -> `i̇`.)
+    let bytes = text.as_bytes();
+    let keyword = keyword.as_bytes();
+    for start in 0..bytes.len() {
+        let end = start + keyword.len();
+        if end > bytes.len() {
+            break;
+        }
+        if !bytes[start..end].iter().zip(keyword).all(|(a, b)| a.eq_ignore_ascii_case(b)) {
+            continue;
+        }
         let before_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
-        let end = start + keyword_bytes.len();
         let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
         if before_ok && after_ok {
             return Some(start);
         }
-        index = start + keyword_bytes.len();
     }
     None
 }
@@ -219,6 +224,17 @@ mod tests {
         assert_eq!(body, "?q wdt:P31 wd:Q1");
         assert!(extract_seed("SELECT ?x { ?x wdt:P31 wd:Q1 }").is_err());
         assert!(extract_seed("no braces").is_err());
+    }
+
+    #[test]
+    fn keywords_are_found_on_the_original_string() {
+        // Lower-casing `İ` grows it by one byte; the index must still be a
+        // character boundary of the original string.
+        assert_eq!(find_keyword("İ SELECT *", "select"), Some(3));
+        assert_eq!(find_keyword("SELECT *", "select"), Some(0));
+        assert_eq!(find_keyword("reselect", "select"), None);
+        let (prefixes, _) = extract_seed("İ SELECT * WHERE { ?q ?p ?o }").unwrap();
+        assert_eq!(prefixes, "İ");
     }
 
     #[test]
