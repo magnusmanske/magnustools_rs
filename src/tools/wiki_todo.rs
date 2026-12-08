@@ -8,6 +8,7 @@
 //! dead image-search tool. This port fixes those, and renders the
 //! configuration's markup through a small allowlist.
 
+use crate::cache::TimedMap;
 use crate::mediawiki::{self, Api};
 use crate::replicas::{db_title, display_title, select_in};
 use crate::state::AppState;
@@ -22,6 +23,7 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 use wikimisc::escape;
 
 /// The Action API's limit for anonymous callers, for every list here.
@@ -35,6 +37,8 @@ const MAX_NEW_ARTICLES: usize = 50;
 const NS_FILE: i64 = 6;
 const NS_TEMPLATE: i64 = 10;
 const NS_CATEGORY: i64 = 14;
+/// The Meta configuration changes rarely; one fetch per language per hour.
+static CONFIG_CACHE: TimedMap<String, Option<Config>> = TimedMap::new(Duration::from_secs(3_600), 50);
 
 /// `Misc`: one string per language.
 const MISC_KEYS: &[&str] = &["disamb_key", "disamb_template", "listmarkers", "persondata", "stubpattern"];
@@ -137,14 +141,15 @@ pub async fn handler(
             return render_page(page);
         }
     };
-    let Some(config) = load_config(&state, &page.language).await? else {
+    let config = load_config(&state, &page.language).await?;
+    let Some(config) = config.as_ref() else {
         page.error = Some(format!(
             "There is no Wiki ToDo configuration for the language “{}”. See the linked list of supported languages.",
             page.language
         ));
         return render_page(page);
     };
-    page.labels = Labels::from(&config);
+    page.labels = Labels::from(config);
     let api = state.api(&wiki).await?;
     let language = page.language.clone();
 
@@ -153,7 +158,7 @@ pub async fn handler(
             page.tried = attempt;
             let title = random_title(&api).await?;
             // A page can be deleted between the draw and the analysis.
-            match analyze(&state, &config, &api, &wiki, &language, &title).await {
+            match analyze(&state, config, &api, &wiki, &language, &title).await {
                 Ok(Some(analysis)) => {
                     let done = analysis.skipped.is_none() && !analysis.found.is_empty();
                     page.result = Some(analysis);
@@ -169,7 +174,7 @@ pub async fn handler(
             page.error = Some("Could not pick a random article to check; please try again.".to_string());
         }
     } else {
-        match analyze(&state, &config, &api, &wiki, &language, &title).await {
+        match analyze(&state, config, &api, &wiki, &language, &title).await {
             Ok(Some(analysis)) => page.result = Some(analysis),
             Ok(None) => page.error = Some(format!("“{title}” is a redirect; use its target.")),
             Err(AppError::BadRequest(message)) => page.error = Some(message),
@@ -192,11 +197,15 @@ fn render_page(page: Page) -> Result<Response, AppError> {
     Ok(([(header::CACHE_CONTROL, "no-store")], render(&page)?).into_response())
 }
 
-async fn load_config(state: &AppState, language: &str) -> Result<Option<Config>, AppError> {
-    let meta = Wiki::new("meta", "wikipedia")?;
-    let title = format!("Wiki-ToDo/{language}");
-    let text = mediawiki::page_wikitext(&state.http, &meta, &title).await?;
-    Ok(text.map(|text| Config::parse(&text)))
+async fn load_config(state: &AppState, language: &str) -> Result<Arc<Option<Config>>, AppError> {
+    CONFIG_CACHE
+        .get_or_fetch(language.to_string(), async || {
+            let meta = Wiki::new("meta", "wikipedia")?;
+            let title = format!("Wiki-ToDo/{language}");
+            let text = mediawiki::page_wikitext(&state.http, &meta, &title).await?;
+            Ok(text.map(|text| Config::parse(&text)))
+        })
+        .await
 }
 
 async fn random_title(api: &Api) -> Result<String, AppError> {

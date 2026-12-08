@@ -37,7 +37,7 @@ const dash = {
 
 	api ( params ) {
 		return new Promise ( function ( resolve , reject ) {
-			$.get ( './api.php' , params , function ( d ) {
+			$.get ( './api/' , params , function ( d ) {
 				if ( d.status == 'OK' ) resolve ( d.data ) ;
 				else reject ( d.status ) ;
 			} , 'json' ).fail ( function () { reject ( 'Network error' ) } ) ;

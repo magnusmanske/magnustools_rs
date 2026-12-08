@@ -8,8 +8,26 @@ mod monitor;
 use crate::buggregator::dashboard::{self, admin, maintenance};
 use crate::buggregator::{dedupe, issues, update};
 use crate::state::AppState;
-use anyhow::{Result, bail};
-use clap::Subcommand;
+use anyhow::Result;
+use clap::{Subcommand, ValueEnum};
+
+/// The status an issue can be set to from the command line.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum IssueStatus {
+    #[value(name = "OPEN")]
+    Open,
+    #[value(name = "CLOSED")]
+    Closed,
+}
+
+impl IssueStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "OPEN",
+            Self::Closed => "CLOSED",
+        }
+    }
+}
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -45,7 +63,7 @@ pub enum Command {
     #[command(subcommand)]
     Dashboard(DashboardCommand),
     /// Sets the status of an issue (OPEN or CLOSED).
-    IssueStatus { issue_id: u64, status: String },
+    IssueStatus { issue_id: u64, status: IssueStatus },
 }
 
 #[derive(Debug, Subcommand)]
@@ -73,52 +91,52 @@ pub enum DashboardCommand {
 }
 
 pub async fn run(command: Command, state: &AppState) -> Result<()> {
-    let mut conn = state.tool_db.conn().await?;
     let now = dashboard::now();
     match command {
         Command::BuggregatorUpdate { full } => update::update(state, full).await?,
-        Command::BuggregatorMaintenance => update::maintenance(&mut conn).await?,
-        Command::BuggregatorDedupe { apply } => dedupe::run(&mut conn, apply).await?,
-        Command::Toolhub => update::toolhub(state, &mut conn).await?,
-        Command::Webstatus => update::web_status(&mut conn).await?,
-        Command::DashboardMaintenance => maintenance::maintenance(&mut conn, now).await?,
+        Command::BuggregatorMaintenance => update::maintenance(&mut state.tool_db.conn().await?).await?,
+        Command::BuggregatorDedupe { apply } => dedupe::run(&mut state.tool_db.conn().await?, apply).await?,
+        Command::Toolhub => update::toolhub(state, &mut state.tool_db.conn().await?).await?,
+        Command::Webstatus => update::web_status(&mut state.tool_db.conn().await?).await?,
+        Command::DashboardMaintenance => maintenance::maintenance(&mut state.tool_db.conn().await?, now).await?,
         Command::DashboardAlerts => dashboard_alerts::run(state).await?,
         Command::Monitor => monitor::run(state).await?,
         Command::MostWanted { wiki } => crate::tools::most_wanted::update(state, &wiki).await?,
         Command::TerminatorRefresh => crate::tools::terminator::refresh(state).await?,
         Command::IssueStatus { issue_id, status } => {
-            let status = status.to_uppercase();
-            if !issues::STATUSES.contains(&status.as_str()) {
-                bail!("'{status}' is not a valid issue status");
-            }
+            let mut conn = state.tool_db.conn().await?;
+            let status = status.as_str();
             if !issues::issue_exists(&mut conn, issue_id).await? {
-                bail!("No issue {issue_id}");
+                anyhow::bail!("No issue {issue_id}");
             }
-            issues::set_status(&mut conn, issue_id, &status, crate::buggregator::MAINTAINER).await?;
+            issues::set_status(&mut conn, issue_id, status, crate::buggregator::MAINTAINER).await?;
         }
-        Command::Dashboard(command) => match command {
-            DashboardCommand::Add { name, label, url, tool_id } => {
-                let label = label.unwrap_or_default();
-                println!(
-                    "{}",
-                    admin::add_service(&mut conn, &name, &label, &url.unwrap_or_default(), tool_id, now).await?
-                );
-            }
-            DashboardCommand::Rotate { name } => println!("{}", admin::rotate_token(&mut conn, &name).await?),
-            DashboardCommand::Enable { name } => admin::set_active(&mut conn, &name, true).await?,
-            DashboardCommand::Disable { name } => admin::set_active(&mut conn, &name, false).await?,
-            DashboardCommand::List => {
-                for (name, active, tool_id, label) in admin::list_services(&mut conn).await? {
-                    let tool_id = tool_id.map_or_else(|| "-".to_string(), |id| id.to_string());
-                    println!("{name:<24} {:<8} {tool_id:<8} {label}", if active { "active" } else { "inactive" });
+        Command::Dashboard(command) => {
+            let mut conn = state.tool_db.conn().await?;
+            match command {
+                DashboardCommand::Add { name, label, url, tool_id } => {
+                    let label = label.unwrap_or_default();
+                    println!(
+                        "{}",
+                        admin::add_service(&mut conn, &name, &label, &url.unwrap_or_default(), tool_id, now).await?
+                    );
+                }
+                DashboardCommand::Rotate { name } => println!("{}", admin::rotate_token(&mut conn, &name).await?),
+                DashboardCommand::Enable { name } => admin::set_active(&mut conn, &name, true).await?,
+                DashboardCommand::Disable { name } => admin::set_active(&mut conn, &name, false).await?,
+                DashboardCommand::List => {
+                    for (name, active, tool_id, label) in admin::list_services(&mut conn).await? {
+                        let tool_id = tool_id.map_or_else(|| "-".to_string(), |id| id.to_string());
+                        println!("{name:<24} {:<8} {tool_id:<8} {label}", if active { "active" } else { "inactive" });
+                    }
+                }
+                DashboardCommand::Reinfer => {
+                    for (uid, from, to) in maintenance::reinfer_ends(&mut conn).await? {
+                        println!("{uid}: {from} => {to}");
+                    }
                 }
             }
-            DashboardCommand::Reinfer => {
-                for (uid, from, to) in maintenance::reinfer_ends(&mut conn).await? {
-                    println!("{uid}: {from} => {to}");
-                }
-            }
-        },
+        }
     }
     Ok(())
 }

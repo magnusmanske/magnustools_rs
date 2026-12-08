@@ -192,7 +192,7 @@ let IssueList = Vue.extend ( {
 			} ) ;
 			params.action = 'get_issues' ;
 			//console.log(params);
-			$.get('./api.php',params,function(d){
+			$.get('./api/',params,function(d){
 				//console.log(d) ;
 				if ( d.status == 'OK' ) {
 					me.results = d.data.results ;
@@ -235,7 +235,7 @@ let IssueList = Vue.extend ( {
 		capitalize : function (s) { return issue_ui.capitalize(s) } ,
 		changeIssueStatus : function ( issue_id , new_status ) {
 			let me = this ;
-			$.post ( './api.php' , {
+			$.post ( './api/' , {
 				action : 'set_issue_status' ,
 				issue_id : issue_id ,
 				new_status : new_status
@@ -251,7 +251,7 @@ let IssueList = Vue.extend ( {
 		} ,
 		changeToolId : function ( issue_id , new_tool_id ) {
 			let me = this ;
-			$.post ( './api.php' , {
+			$.post ( './api/' , {
 				action : 'set_issue_tool' ,
 				issue_id : issue_id ,
 				new_tool_id : new_tool_id

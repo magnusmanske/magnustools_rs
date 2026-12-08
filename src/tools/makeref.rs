@@ -288,7 +288,7 @@ pub async fn handler(
     };
     let meta = Wiki::new("meta", "wikimedia")?;
     let config_title = format!("{CONFIG_PREFIX}{}", ucfirst(&language));
-    let wikitext = mediawiki::page_wikitext(&state.http, &meta, &config_title)
+    let wikitext = mediawiki::meta_config(&state.http, CONFIG_PREFIX, &language)
         .await?
         .ok_or_else(|| AppError::BadRequest(format!("There is no {config_title} on Meta for this language yet.")))?;
     let types = parse_config(&wikitext);

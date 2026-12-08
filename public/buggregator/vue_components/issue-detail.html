@@ -129,14 +129,14 @@ let IssueDetail = Vue.extend ( {
 		} ,
 		setStatus : function ( status ) {
 			let me = this ;
-			$.post ( './api.php' , { action:'set_issue_status' , issue_id:me.id , new_status:status } , function ( d ) {
+			$.post ( './api/' , { action:'set_issue_status' , issue_id:me.id , new_status:status } , function ( d ) {
 				if ( d.status == 'OK' ) me.reload() ;
 				else alert ( d.status ) ;
 			} , 'json' ) ;
 		} ,
 		changeToolId : function ( tool_id ) {
 			let me = this ;
-			$.post ( './api.php' , { action:'set_issue_tool' , issue_id:me.id , new_tool_id:tool_id } , function ( d ) {
+			$.post ( './api/' , { action:'set_issue_tool' , issue_id:me.id , new_tool_id:tool_id } , function ( d ) {
 				if ( d.status == 'OK' ) me.reload() ;
 				else alert ( d.status ) ;
 			} , 'json' ) ;

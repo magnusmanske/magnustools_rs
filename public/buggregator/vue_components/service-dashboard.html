@@ -214,7 +214,7 @@ let ServiceDashboard = Vue.extend ( {
 		} ,
 		acknowledge : function ( a ) {
 			let me = this ;
-			$.post ( './api.php' , { action:'dashboard_ack' , service:a.service , component:a.component , kind:a.kind } , function ( d ) {
+			$.post ( './api/' , { action:'dashboard_ack' , service:a.service , component:a.component , kind:a.kind } , function ( d ) {
 				if ( d.status != 'OK' ) { alert ( d.status ) ; return ; }
 				let s = me.services.find ( function(s){ return s.name == a.service } ) ;
 				Vue.set ( s.components[a.component].acks , a.kind , me.now ) ; // Hide at once; the next load confirms it

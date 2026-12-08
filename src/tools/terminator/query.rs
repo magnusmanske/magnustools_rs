@@ -9,6 +9,7 @@ use crate::web::AppError;
 use rand::Rng;
 use serde::Serialize;
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 use wikimisc::mysql_async::prelude::Queryable;
 use wikimisc::mysql_async::{Conn, Params as DbParams, Value as DbValue};
@@ -66,12 +67,13 @@ pub async fn run(state: &AppState, params: &SearchParams) -> Result<Search, AppE
         return Ok(out);
     }
     let exclude_p31 = if params.show_untranslatables { None } else { Some(main_p31_ids(state).await?) };
+    let exclude_p31 = exclude_p31.as_deref().map(Vec::as_slice);
     if !params.sparql.trim().is_empty() {
         out.tier = Some("live");
-        out.results = run_live(params, exclude_p31.as_deref()).await?;
+        out.results = run_live(params, exclude_p31).await?;
     } else {
         out.tier = Some("precomputed");
-        out.results = run_precomputed(state, params, exclude_p31.as_deref(), &mut out.note).await?;
+        out.results = run_precomputed(state, params, exclude_p31, &mut out.note).await?;
     }
     out.offset = params.offset.saturating_add(out.results.len());
     Ok(out)
@@ -279,7 +281,7 @@ pub(super) fn sparql_client_with_retries(retries: u32) -> Result<SparqlClient, A
         .map_err(|e| AppError::Upstream(anyhow::Error::new(e)))
 }
 
-async fn main_p31_ids(state: &AppState) -> Result<Vec<u32>, AppError> {
+async fn main_p31_ids(state: &AppState) -> Result<Arc<Vec<u32>>, AppError> {
     MAIN_P31
         .get_or_fetch(async || {
             let mut conn = state.terminator_db.conn().await?;
@@ -292,11 +294,10 @@ async fn main_p31_ids(state: &AppState) -> Result<Vec<u32>, AppError> {
             Ok(rows.into_iter().map(|(q,)| q).collect())
         })
         .await
-        .map(|ids| (*ids).clone())
         .map_err(AppError::Upstream)
 }
 
-pub async fn languages(state: &AppState) -> Result<Vec<(String, String)>, AppError> {
+pub async fn languages(state: &AppState) -> Result<Arc<Vec<(String, String)>>, AppError> {
     LANGUAGES
         .get_or_fetch(async || {
             let json = crate::mediawiki::api(
@@ -319,7 +320,6 @@ pub async fn languages(state: &AppState) -> Result<Vec<(String, String)>, AppErr
             Ok(languages)
         })
         .await
-        .map(|languages| (*languages).clone())
         .map_err(AppError::Upstream)
 }
 

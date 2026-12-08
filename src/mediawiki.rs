@@ -1,16 +1,32 @@
 //! Common MediaWiki API calls; see [`wikimisc::wiki_api`], and the API client,
 //! pages and titles from [`wikimisc::mediawiki`].
 
+use crate::cache::TimedMap;
 use crate::wiki::Wiki;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
+use std::time::Duration;
 
 pub use wikimisc::mediawiki::{Api, MediaWikiError, Page, Title};
 pub use wikimisc::wiki_api::*;
 
 /// Titles per `action=query&titles=` request, the API limit for normal users.
 const MAX_TITLES: usize = 50;
+/// Tool configuration pages on Meta change rarely; cache each for an hour.
+static META_CONFIGS: TimedMap<String, Option<String>> = TimedMap::new(Duration::from_secs(3_600), 50);
+
+/// The wikitext of `meta.wikimedia.org/<prefix><Language>`, if it exists.
+pub async fn meta_config(http: &reqwest::Client, prefix: &str, language: &str) -> Result<Option<String>> {
+    let title = format!("{prefix}{}", crate::wiki::ucfirst(language));
+    let wikitext = META_CONFIGS
+        .get_or_fetch(title.clone(), async || {
+            let meta = Wiki::new("meta", "wikimedia")?;
+            Ok::<_, anyhow::Error>(page_wikitext(http, &meta, &title).await?)
+        })
+        .await?;
+    Ok(wikitext.as_ref().clone())
+}
 
 /// A page's wikitext and last revision.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -21,7 +21,7 @@ $(document).ready ( function () {
 			'vue_components/usage-dashboard.html',
 			] ) ,
 		new Promise(function(resolve, reject) {
-			$.get ( './api.php' , {action:'get_config'} , function(d) {
+			$.get ( './api/' , {action:'get_config'} , function(d) {
 				config = d.data ;
 				resolve();
 			} ) ;

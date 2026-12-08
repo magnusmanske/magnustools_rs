@@ -707,30 +707,49 @@ async fn entity_info(
         return info;
     }
     let languages = languages.join("|");
+    // The API takes 50 ids per call; run those calls concurrently.
+    let mut tasks = tokio::task::JoinSet::new();
     for chunk in ids.chunks(50) {
-        let ids: Vec<String> = chunk.iter().map(|q| format!("Q{q}")).collect();
-        let ids = ids.join("|");
-        let json = crate::mediawiki::api(
-            http,
-            &crate::wiki::Wiki::wikidata(),
-            &[
-                ("action", "wbgetentities"),
-                ("ids", ids.as_str()),
-                ("props", "labels|descriptions"),
-                ("languages", languages.as_str()),
-                ("languagefallback", "1"),
-            ],
-        )
-        .await;
-        let Ok(json) = json else {
-            tracing::warn!("cannot load entity labels for the Terminator results");
-            continue;
-        };
-        for (id, entity) in json["entities"].as_object().into_iter().flatten() {
-            let Some(q) = id.strip_prefix('Q').and_then(|q| q.parse().ok()) else { continue };
-            let label = pick_term(&entity["labels"]);
-            let description = pick_term(&entity["descriptions"]);
-            info.insert(q, (label, description));
+        let ids: Vec<u32> = chunk.to_vec();
+        let http = http.clone();
+        let languages = languages.clone();
+        tasks.spawn(async move {
+            let ids: Vec<String> = ids.iter().map(|q| format!("Q{q}")).collect();
+            let ids = ids.join("|");
+            let json = crate::mediawiki::api(
+                &http,
+                &crate::wiki::Wiki::wikidata(),
+                &[
+                    ("action", "wbgetentities"),
+                    ("ids", ids.as_str()),
+                    ("props", "labels|descriptions"),
+                    ("languages", languages.as_str()),
+                    ("languagefallback", "1"),
+                ],
+            )
+            .await;
+            let json = match json {
+                Ok(json) => json,
+                Err(e) => {
+                    tracing::warn!("cannot load entity labels for the Terminator results: {e:#}");
+                    return Vec::new();
+                }
+            };
+            json["entities"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(id, entity)| {
+                    let q = id.strip_prefix('Q').and_then(|q| q.parse().ok())?;
+                    Some((q, (pick_term(&entity["labels"]), pick_term(&entity["descriptions"]))))
+                })
+                .collect::<Vec<_>>()
+        });
+    }
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(entries) => info.extend(entries),
+            Err(e) => tracing::warn!("entity label task failed: {e:#}"),
         }
     }
     info
@@ -779,7 +798,7 @@ pub async fn api(State(state): State<Arc<AppState>>, Params(request): Params<Req
         "languages" => match query::languages(&state).await {
             Ok(languages) => {
                 let languages: serde_json::Map<String, Value> =
-                    languages.into_iter().map(|(code, name)| (code, Value::String(name))).collect();
+                    languages.iter().map(|(code, name)| (code.clone(), Value::String(name.clone()))).collect();
                 json!({"status": "OK", "languages": languages})
             }
             Err(e) => json!({"status": format!("ERROR: {}", public_error(&e))}),

@@ -272,7 +272,7 @@ async fn write_locked(conn: &mut Conn, items: HashMap<u32, Item>) -> Result<()> 
     let mut rng = rand::rng();
     for search_type in TYPES {
         for language in LANGUAGES {
-            let mut batch: Vec<Item> = Vec::with_capacity(INSERT_BATCH);
+            let mut batch: Vec<(PoolItem, u32)> = Vec::with_capacity(INSERT_BATCH);
             let mut rows = 0usize;
             for item in &items {
                 if rows >= PER_LANG {
@@ -281,13 +281,7 @@ async fn write_locked(conn: &mut Conn, items: HashMap<u32, Item>) -> Result<()> 
                 if item.has(search_type, language) {
                     continue;
                 }
-                batch.push(Item {
-                    item: item.item,
-                    p31: item.p31,
-                    labels: HashSet::new(),
-                    descriptions: HashSet::new(),
-                    sites: HashSet::new(),
-                });
+                batch.push((item.item, item.p31));
                 rows += 1;
                 if batch.len() >= INSERT_BATCH {
                     insert_batch(conn, search_type, language, &batch, &mut rng).await?;
@@ -317,7 +311,7 @@ async fn insert_batch(
     conn: &mut Conn,
     search_type: &str,
     language: &str,
-    batch: &[Item],
+    batch: &[(PoolItem, u32)],
     rng: &mut impl rand::Rng,
 ) -> Result<()> {
     if batch.is_empty() {
@@ -329,15 +323,15 @@ async fn insert_batch(
         vec![row; batch.len()].join(",")
     );
     let mut values = Vec::with_capacity(batch.len() * 9);
-    for item in batch {
+    for (item, p31) in batch {
         values.push(DbValue::from(search_type));
         values.push(DbValue::from(language));
-        values.push(DbValue::from(item.item.q));
-        values.push(DbValue::from(item.item.score as i32));
-        values.push(DbValue::from(item.item.claims as i32));
-        values.push(DbValue::from(item.item.identifiers as i32));
-        values.push(DbValue::from(item.item.sitelinks as i32));
-        values.push(DbValue::from(item.p31));
+        values.push(DbValue::from(item.q));
+        values.push(DbValue::from(item.score as i32));
+        values.push(DbValue::from(item.claims as i32));
+        values.push(DbValue::from(item.identifiers as i32));
+        values.push(DbValue::from(item.sitelinks as i32));
+        values.push(DbValue::from(*p31));
         values.push(DbValue::from(rng.random::<f32>()));
     }
     conn.exec_drop(sql, DbParams::Positional(values)).await?;
