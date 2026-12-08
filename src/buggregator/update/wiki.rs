@@ -79,9 +79,9 @@ pub(super) async fn from_wiki_pages(
             // textual comparison in `reopen_on_reply`.
             // A whole page has one issue; its heading may change without
             // creating a second issue, so it is found by the page mapping.
-            let known: Option<(u64, String, Option<String>)> = if mode == "PAGE" {
+            let known: Option<(u64, String, Option<String>, String)> = if mode == "PAGE" {
                 conn.exec_first(
-                    "SELECT issue.id, issue.status, DATE_FORMAT(issue.date_last, '%Y-%m-%d %H:%i:%s')
+                    "SELECT issue.id, issue.status, DATE_FORMAT(issue.date_last, '%Y-%m-%d %H:%i:%s'), wiki_issue.wikitext
                      FROM issue JOIN wiki_issue ON issue_id=issue.id
                      WHERE site='WIKI' AND wiki_page_id=?",
                     (page_id,),
@@ -89,7 +89,7 @@ pub(super) async fn from_wiki_pages(
                 .await?
             } else {
                 conn.exec_first(
-                    "SELECT issue.id, issue.status, DATE_FORMAT(issue.date_last, '%Y-%m-%d %H:%i:%s')
+                    "SELECT issue.id, issue.status, DATE_FORMAT(issue.date_last, '%Y-%m-%d %H:%i:%s'), wiki_issue.wikitext
                      FROM issue JOIN wiki_issue ON issue_id=issue.id
                      WHERE site='WIKI' AND label=? AND wiki_page_id=?",
                     (db_label(&label), page_id),
@@ -115,7 +115,11 @@ pub(super) async fn from_wiki_pages(
                 label,
             };
             match known {
-                Some((issue_id, status, old_last)) => {
+                Some((issue_id, status, old_last, stored)) => {
+                    // Nothing changed since the last run; no need to rewrite it.
+                    if stored == wikitext {
+                        continue;
+                    }
                     update_wiki_issue(conn, issue_id, &issue, &wikitext).await?;
                     reopen_on_reply(conn, issue_id, &status, old_last.as_deref(), &issue, &wikitext).await?;
                 }

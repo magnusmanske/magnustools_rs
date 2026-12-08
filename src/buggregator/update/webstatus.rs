@@ -5,6 +5,7 @@ use chrono::Utc;
 use std::collections::{BTreeMap, HashSet};
 use wikimisc::mysql_async::Conn;
 use wikimisc::mysql_async::prelude::Queryable;
+use wikimisc::mysql_async::{Params as DbParams, Value as DbValue};
 
 /// Tries per tool: the Toolforge proxy now and then answers 503 for a
 /// connection it dropped, though the tool is fine.
@@ -75,8 +76,13 @@ pub async fn web_status(conn: &mut Conn) -> Result<()> {
             _ => unchecked.push(id),
         }
     }
-    for id in unchecked {
-        conn.exec_drop("UPDATE tool SET http_status=NULL, http_status_since=NULL WHERE id=?", (id,)).await?;
+    for chunk in unchecked.chunks(1_000) {
+        let sql = format!(
+            "UPDATE tool SET http_status=NULL, http_status_since=NULL WHERE id IN ({})",
+            crate::replicas::placeholders(chunk.len())
+        );
+        let values: Vec<DbValue> = chunk.iter().map(|id| DbValue::from(*id)).collect();
+        conn.exec_drop(sql, DbParams::Positional(values)).await?;
     }
     let now = Utc::now().timestamp();
     let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(WEB_STATUS_CONCURRENT));

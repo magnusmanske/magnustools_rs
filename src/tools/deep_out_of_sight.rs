@@ -249,26 +249,27 @@ async fn results(
         }
     }
 
-    let mut groups = Vec::new();
-    for category in &tree {
-        let pages: Vec<PageRow> = hits
-            .iter()
-            .filter(|hit| &hit.category == category)
-            .map(|hit| PageRow {
+    // The hits are contiguous per category (the tree is walked in order), so
+    // one pass builds the groups, instead of scanning all hits per category.
+    let mut groups: Vec<Category> = Vec::new();
+    let mut current: Option<&str> = None;
+    for hit in &hits {
+        if current != Some(hit.category.as_str()) {
+            current = Some(hit.category.as_str());
+            groups.push(Category {
+                title: crate::replicas::display_title(&hit.category),
+                url: sighting::pending_changes_url(wiki, &hit.category),
+                pages: vec![],
+            });
+        }
+        if let Some(group) = groups.last_mut() {
+            group.pages.push(PageRow {
                 title: hit.title.clone(),
                 url: sighting::diff_url(wiki, &hit.title, hit.stable),
                 diff: hit.diff,
                 note: hit.note.clone(),
-            })
-            .collect();
-        if pages.is_empty() {
-            continue;
+            });
         }
-        groups.push(Category {
-            title: crate::replicas::display_title(category),
-            url: sighting::pending_changes_url(wiki, category),
-            pages,
-        });
     }
 
     let sorted = size_sorted.then(|| {

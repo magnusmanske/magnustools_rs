@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::PrivateCookieJar;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 const SESSION: Session = Session { name: "uploader_auth", path: "/oauth_uploader/" };
@@ -89,7 +89,7 @@ pub async fn handler(
         }
         Err(e) => return Err(e.into()),
     };
-    let user = User { oauth, token: SESSION.access_token(&jar), api: wiki.api_url() };
+    let user = User { oauth, token: SESSION.access_token(&jar), api: wiki.api_url(), rights: OnceLock::new() };
 
     let mut out = Map::from_iter([("error".to_string(), json!("OK")), ("data".to_string(), json!([]))]);
     let writes = ["setpagetext", "upload", "upload_from_url", "sdc"];
@@ -151,6 +151,8 @@ struct User<'a> {
     oauth: &'a OAuth,
     token: Option<Token>,
     api: String,
+    /// The rights from the first check; a request checks them once.
+    rights: OnceLock<Value>,
 }
 
 impl User<'_> {
@@ -161,6 +163,9 @@ impl User<'_> {
 
     /// The user's rights, if they may use this tool: logged in and autoconfirmed.
     async fn check(&self) -> Result<Value, String> {
+        if let Some(rights) = self.rights.get() {
+            return Ok(rights.clone());
+        }
         let rights =
             self.api(&[("action", "query"), ("meta", "userinfo"), ("uiprop", "blockinfo|groups|rights")]).await?;
         if rights["error"]["code"] == "mwoauth-invalid-authorization" {
@@ -174,6 +179,7 @@ impl User<'_> {
         if !groups.filter_map(Value::as_str).any(|g| g == "autoconfirmed") {
             return Err("Auth not OK: your account needs to be autoconfirmed".to_string());
         }
+        let _ = self.rights.set(rights.clone());
         Ok(rights)
     }
 

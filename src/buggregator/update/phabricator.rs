@@ -50,7 +50,9 @@ struct Task {
 
 pub(super) async fn from_phabricator(state: &AppState, conn: &mut Conn, tools: &ToolMatcher) -> Result<()> {
     let mut ids = recent_task_ids(state).await?;
-    let stored: Vec<String> = conn.query("SELECT url FROM issue WHERE site='PHABRICATOR'").await?;
+    // Open tasks are tracked until they close; closed ones only reappear here
+    // when the recent feed mentions them again.
+    let stored: Vec<String> = conn.query("SELECT url FROM issue WHERE site='PHABRICATOR' AND status='OPEN'").await?;
     ids.extend(stored.iter().filter_map(|url| task_id(url)));
     ids.sort_unstable();
     ids.dedup();

@@ -113,13 +113,23 @@ pub async fn overview(conn: &mut Conn, days: u64, last: NaiveDate) -> Result<Val
             (day_number(period.previous_first), day_number(period.last)),
         )
         .await?;
-    let last_used: BTreeMap<String, u32> = conn
-        .query(
-            "SELECT lt.name, MAX(u.date) FROM logging_uses u JOIN logging_tools lt ON lt.id=u.logging_tool_id GROUP BY lt.name",
-        )
-        .await?
-        .into_iter()
-        .collect();
+    // Grouped by the logged tool id, which lets the index loose-scan; the
+    // name is joined afterwards, and several methods of one tool take the latest.
+    let last_used: BTreeMap<String, u32> = {
+        let mut last: BTreeMap<String, u32> = BTreeMap::new();
+        let rows: Vec<(String, u32)> = conn
+            .exec(
+                "SELECT lt.name, m.last FROM logging_tools lt JOIN
+                   (SELECT logging_tool_id, MAX(date) AS last FROM logging_uses GROUP BY logging_tool_id) m
+                   ON m.logging_tool_id=lt.id",
+                (),
+            )
+            .await?;
+        for (name, day) in rows {
+            last.entry(name).and_modify(|d| *d = (*d).max(day)).or_insert(day);
+        }
+        last
+    };
     let days_list = period.days();
     let (tools, totals) = Counts::new(rows, &period).summary(&days_list, &last_used);
     Ok(json!({"days": days, "from": timestamp(day_number(period.first)), "to": timestamp(day_number(period.last)),

@@ -21,9 +21,8 @@ const MAX_PAGES_PER_LANGUAGE: usize = 200;
 /// Uses read for one file; widely used files (flags, logos) have millions.
 const MAX_USES: usize = 20_000;
 
-static REF: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?is)<ref\b[^>]*>.*?</ref>|<ref\b[^>]*/>").ok());
-static FRENCH_DATE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)\{\{date\|([^|}]+)\|([^|}]+)\|([^|}]+)\}\}").ok());
+static REF: LazyLock<Regex> = LazyLock::new(|| crate::regex(r"(?is)<ref\b[^>]*>.*?</ref>|<ref\b[^>]*/>"));
+static FRENCH_DATE: LazyLock<Regex> = LazyLock::new(|| crate::regex(r"(?i)\{\{date\|([^|}]+)\|([^|}]+)\|([^|}]+)\}\}"));
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -348,8 +347,7 @@ fn initial_paragraph(text: &str, language: &str) -> String {
 }
 
 fn clean_paragraph(paragraph: &str, language: &str, directlinks: bool, title: Option<&String>) -> String {
-    let mut paragraph =
-        REF.as_ref().map_or_else(|| paragraph.to_string(), |re| re.replace_all(paragraph, "").to_string());
+    let mut paragraph = REF.replace_all(paragraph, "").to_string();
     let prefix = format!("[[{language}:");
     paragraph = paragraph.replace("[[", &prefix);
 
@@ -372,10 +370,8 @@ fn clean_paragraph(paragraph: &str, language: &str, directlinks: bool, title: Op
         }
     }
     let mut paragraph = out;
-    if language == "fr"
-        && let Some(date) = FRENCH_DATE.as_ref()
-    {
-        paragraph = date.replace_all(&paragraph, "${1} ${2} ${3}").to_string();
+    if language == "fr" {
+        paragraph = FRENCH_DATE.replace_all(&paragraph, "${1} ${2} ${3}").to_string();
     }
     paragraph = remove_templates(&paragraph);
     paragraph = paragraph.replace("(  )", "").replace("()", "");

@@ -277,7 +277,18 @@ async fn load(dir: &Path, project: &str, start: usize, number: usize) -> Result<
         .and_then(|secs| DateTime::<Utc>::from_timestamp(secs, 0))
         .map_or_else(|| "unknown".to_string(), |t| t.format("%B %d, %Y %H:%M:%S").to_string());
 
-    // Count the whole file for the paging totals, but keep only the requested page.
+    // Count the whole file for the paging totals, unless the job left a count
+    // that is newer than the list (then only the requested page is read).
+    let count_path = dir.join(format!("{project}_p.links.count"));
+    let known_total = match (
+        tokio::fs::metadata(&count_path).await.ok().and_then(|m| m.modified().ok()),
+        tokio::fs::metadata(&path).await.ok().and_then(|m| m.modified().ok()),
+    ) {
+        (Some(count_time), Some(links_time)) if count_time >= links_time => {
+            tokio::fs::read_to_string(&count_path).await.ok().and_then(|s| s.trim().parse::<usize>().ok())
+        }
+        _ => None,
+    };
     let mut lines = BufReader::new(file).lines();
     let mut total = 0;
     let mut entries = Vec::with_capacity(number);
@@ -289,7 +300,11 @@ async fn load(dir: &Path, project: &str, start: usize, number: usize) -> Result<
         if total >= start && entries.len() < number {
             entries.push(entry);
         }
+        if known_total.is_some() && entries.len() >= number {
+            break;
+        }
     }
+    let total = known_total.unwrap_or(total);
     Ok(Some(Wanted { total, entries, updated }))
 }
 
@@ -466,6 +481,15 @@ pub(crate) async fn update(state: &AppState, wiki: &str) -> Result<()> {
     writer.flush().await.with_context(|| format!("cannot write {}", temporary.display()))?;
     drop(writer);
     tokio::fs::rename(&temporary, &path).await.with_context(|| format!("cannot replace {}", path.display()))?;
+    // Written after the list, so the page can trust it while it is newer.
+    let count_path = dir.join(format!("{project}_p.links.count"));
+    let count_tmp = dir.join(format!("{project}_p.links.count.tmp"));
+    tokio::fs::write(&count_tmp, rows.len().to_string())
+        .await
+        .with_context(|| format!("cannot write {}", count_tmp.display()))?;
+    tokio::fs::rename(&count_tmp, &count_path)
+        .await
+        .with_context(|| format!("cannot replace {}", count_path.display()))?;
     println!("{} entries written to {}", rows.len(), path.display());
     Ok(())
 }

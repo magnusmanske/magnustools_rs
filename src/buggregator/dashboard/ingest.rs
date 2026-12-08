@@ -65,7 +65,7 @@ pub async fn ingest(conn: &mut Conn, service_id: u64, push: &Push, now: i64) -> 
         .await?;
     }
     update_instance(conn, instance_id, push, now).await?;
-    infer_ends(conn, service_id, &push.component, now).await?;
+    // Ended instances are inferred by the hourly maintenance, not on every push.
     Ok(Ok(skipped))
 }
 
@@ -175,7 +175,8 @@ async fn store_points(conn: &mut Conn, service_id: u64, push: &Push, instance_id
 
     if !points.is_empty() {
         let sql = format!(
-            "INSERT IGNORE INTO dash_point (series_id, instance_id, ts, value, delta) VALUES {}",
+            "INSERT INTO dash_point (series_id, instance_id, ts, value, delta) VALUES {}
+             ON DUPLICATE KEY UPDATE value=VALUES(value), delta=VALUES(delta)",
             vec!["(?, ?, ?, ?, ?)"; points.len()].join(",")
         );
         let params: Vec<Value> = points

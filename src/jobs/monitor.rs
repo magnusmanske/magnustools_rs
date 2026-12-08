@@ -12,8 +12,6 @@ use serde_json::Value;
 use std::time::Duration;
 use wikimisc::mysql_async::prelude::Queryable;
 
-const TIMEOUT: Duration = Duration::from_secs(60);
-/// How long an unchanged alert stays quiet before it is mailed again.
 const REMIND_AFTER: Duration = Duration::from_secs(alerts::REMIND_AFTER as u64);
 
 /// Tool name and its alerts (none: nominal), in the order checked.
@@ -52,9 +50,9 @@ struct AlertMail<'a> {
 }
 
 pub async fn run(state: &AppState) -> Result<()> {
-    let client = reqwest::Client::builder().user_agent(crate::state::USER_AGENT).timeout(TIMEOUT).build()?;
+    let client = &state.http;
     let mut alerts = Alerts::default();
-    reinheitsgebot(&client, &mut alerts).await;
+    reinheitsgebot(client, &mut alerts).await;
     web_status(state, &mut alerts).await?;
 
     let now = chrono::Utc::now();

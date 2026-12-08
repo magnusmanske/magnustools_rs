@@ -3,6 +3,7 @@
 //! word count.
 
 use super::dnb;
+use crate::cache::TimedCache;
 use crate::replicas::{db_title, display_title};
 use crate::state::AppState;
 use crate::web::{AppError, render};
@@ -13,6 +14,7 @@ use axum::response::Html;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 const TITLE: &str = "DNB article length ratios";
 const NS_TEMPLATE: i64 = 10;
@@ -22,6 +24,9 @@ const ATTRIBUTION_DEPTH: u32 = 5;
 const MESSAGE_DEPTH: u32 = 1;
 /// Rows shown; the highest ratios are the interesting ones.
 const MAX_ROWS: usize = 2_000;
+/// The page is expensive and changes slowly; share the rendered HTML.
+const CACHE_FOR: Duration = Duration::from_secs(3_600);
+static CACHE: TimedCache<String> = TimedCache::new(CACHE_FOR);
 
 #[derive(Template)]
 #[template(path = "tools/dnb_ratios.html")]
@@ -54,21 +59,27 @@ impl Row {
 }
 
 pub async fn handler(State(state): State<Arc<AppState>>) -> Result<Html<String>, AppError> {
-    let wikisource = Wiki::new("en", "wikisource")?;
-    let wikipedia = Wiki::new("en", "wikipedia")?;
-    let words = read_wordcounts(&state.config.dnb_wordcount_file).await;
-    let words_available = !words.is_empty();
-    let (mut rows, truncated) = results(&state, &wikisource, &wikipedia, &words).await?;
-    rows.sort_by(|a, b| {
-        b.ratio.partial_cmp(&a.ratio).unwrap_or(Ordering::Equal).then_with(|| a.ws_title.cmp(&b.ws_title))
-    });
-    let truncated = truncated || rows.len() > MAX_ROWS;
-    rows.truncate(MAX_ROWS);
-    let attribution =
-        state.replicas.pages_in_tree(&wikipedia, ATTRIBUTION_CATEGORY, ATTRIBUTION_DEPTH, NS_TEMPLATE).await?;
-    let messages = state.replicas.pages_in_tree(&wikipedia, MESSAGE_CATEGORY, MESSAGE_DEPTH, NS_TEMPLATE).await?;
-    add_templates(&state, &wikipedia, &mut rows, &attribution, &messages).await?;
-    render(&Page { title: TITLE, words_available, rows, truncated })
+    let html = CACHE
+        .get_or_fetch(async || {
+            let wikisource = Wiki::new("en", "wikisource")?;
+            let wikipedia = Wiki::new("en", "wikipedia")?;
+            let words = read_wordcounts(&state.config.dnb_wordcount_file).await;
+            let words_available = !words.is_empty();
+            let (mut rows, truncated) = results(&state, &wikisource, &wikipedia, &words).await?;
+            rows.sort_by(|a, b| {
+                b.ratio.partial_cmp(&a.ratio).unwrap_or(Ordering::Equal).then_with(|| a.ws_title.cmp(&b.ws_title))
+            });
+            let truncated = truncated || rows.len() > MAX_ROWS;
+            rows.truncate(MAX_ROWS);
+            let attribution =
+                state.replicas.pages_in_tree(&wikipedia, ATTRIBUTION_CATEGORY, ATTRIBUTION_DEPTH, NS_TEMPLATE).await?;
+            let messages =
+                state.replicas.pages_in_tree(&wikipedia, MESSAGE_CATEGORY, MESSAGE_DEPTH, NS_TEMPLATE).await?;
+            add_templates(&state, &wikipedia, &mut rows, &attribution, &messages).await?;
+            render(&Page { title: TITLE, words_available, rows, truncated }).map(|html| html.0)
+        })
+        .await?;
+    Ok(Html(html.as_ref().clone()))
 }
 
 async fn results(

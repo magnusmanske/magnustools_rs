@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use regex::Regex;
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use tokio::task::JoinSet;
 
@@ -59,8 +60,18 @@ pub async fn handler(
         .await
         .context("cannot read the article")?;
 
-    for (url, data_url) in inline_images(&state.http, image_urls(&html)).await {
-        html = html.replace(&url, &data_url);
+    let images: HashMap<String, String> = inline_images(&state.http, image_urls(&html)).await.into_iter().collect();
+    if !images.is_empty() {
+        // A single pass; the article can be tens of megabytes.
+        html = IMAGE_SRC
+            .replace_all(&html, |captures: &regex::Captures| {
+                let matched = &captures[0];
+                match captures.get(1).and_then(|url| images.get(url.as_str())) {
+                    Some(data) => matched.replace(&captures[1], data),
+                    None => matched.to_string(),
+                }
+            })
+            .into_owned();
     }
     // Stylesheets and links are relative to Wikipedia.
     html = html.replacen("<head>", &format!("<head><base href=\"https://{}/\">", wiki.host()), 1);

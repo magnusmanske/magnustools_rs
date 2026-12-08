@@ -3,6 +3,7 @@
 //! point both ways.
 
 use super::dnb;
+use crate::cache::TimedCache;
 use crate::replicas::display_title;
 use crate::state::AppState;
 use crate::web::{AppError, render};
@@ -12,6 +13,7 @@ use axum::extract::State;
 use axum::response::Html;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 use wikimisc::mysql_async::prelude::Queryable;
 
 const TITLE: &str = "DNB on Wikisource";
@@ -19,6 +21,9 @@ const CATEGORY: &str = "DNB_biographies";
 const PAGE_PREFIX: &str = "Dictionary_of_National_Biography_volume_";
 /// Entries in one of the long lists; the page stays usable.
 const MAX_LIST: usize = 2_000;
+/// The page is expensive and changes slowly; share the rendered HTML.
+const CACHE_FOR: Duration = Duration::from_secs(3_600);
+static CACHE: TimedCache<String> = TimedCache::new(CACHE_FOR);
 
 #[derive(Template)]
 #[template(path = "tools/dnb_wikisource.html")]
@@ -61,21 +66,27 @@ struct Results {
 }
 
 pub async fn handler(State(state): State<Arc<AppState>>) -> Result<Html<String>, AppError> {
-    let wiki = Wiki::new("en", "wikisource")?;
-    let results = results(&state, &wiki).await?;
-    render(&Page {
-        title: TITLE,
-        total: results.total,
-        dnb_coded: results.dnb_coded,
-        other: results.other,
-        other_truncated: results.other_truncated,
-        transclusions: results.transclusions,
-        edited_pages: results.edited_pages,
-        not_transcluded: results.not_transcluded,
-        not_transcluded_truncated: results.not_transcluded_truncated,
-        author_to_bios: results.author_to_bios,
-        bio_to_authors: results.bio_to_authors,
-    })
+    let html = CACHE
+        .get_or_fetch(async || {
+            let wiki = Wiki::new("en", "wikisource")?;
+            let results = results(&state, &wiki).await?;
+            render(&Page {
+                title: TITLE,
+                total: results.total,
+                dnb_coded: results.dnb_coded,
+                other: results.other,
+                other_truncated: results.other_truncated,
+                transclusions: results.transclusions,
+                edited_pages: results.edited_pages,
+                not_transcluded: results.not_transcluded,
+                not_transcluded_truncated: results.not_transcluded_truncated,
+                author_to_bios: results.author_to_bios,
+                bio_to_authors: results.bio_to_authors,
+            })
+            .map(|html| html.0)
+        })
+        .await?;
+    Ok(Html(html.as_ref().clone()))
 }
 
 async fn results(state: &AppState, wiki: &Wiki) -> Result<Results, AppError> {
@@ -219,11 +230,13 @@ fn groups(map: HashMap<String, HashSet<String>>, wiki: &Wiki, subject_prefix: &s
         .map(|(subject, links)| {
             let mut links: Vec<Link> = links.iter().map(|link_title| link(wiki, link_title, link_prefix)).collect();
             links.sort_by(|a, b| a.title.cmp(&b.title));
+            links.truncate(MAX_LIST);
             let subject = link(wiki, &subject, subject_prefix);
             Group { title: subject.title, url: subject.url, links }
         })
         .collect();
     groups.sort_by(|a, b| a.title.cmp(&b.title));
+    groups.truncate(MAX_LIST);
     groups
 }
 

@@ -9,6 +9,7 @@ use askama::Template;
 use axum::extract::State;
 use axum::response::Html;
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::sync::Arc;
 use wikimisc::mysql_async::Value;
 
@@ -113,13 +114,16 @@ async fn results(state: &AppState, request: &Request, limit: u64) -> Result<Resu
     };
 
     let mut per_user: Vec<(String, String, usize)> = vec![];
+    let mut user_index: HashMap<String, usize> = HashMap::new();
     let user_url = |name: &str| wiki.page_url(&format!("User:{name}"));
     let edits: Vec<Edit> = rows
         .iter()
         .map(|(user, page, timestamp)| {
-            match per_user.iter_mut().find(|(u, ..)| u == user) {
-                Some(entry) => entry.2 += 1,
-                None => per_user.push((user.clone(), user_url(user), 1)),
+            if let Some(&index) = user_index.get(user) {
+                per_user[index].2 += 1;
+            } else {
+                user_index.insert(user.clone(), per_user.len());
+                per_user.push((user.clone(), user_url(user), 1));
             }
             Edit {
                 page: display_title(page),
