@@ -19,6 +19,8 @@ use wikimisc::sparql_endpoint::SparqlEndpoint;
 const MIN_SCORE: i64 = 15;
 /// Candidates pulled from `top_candidates` before a present-language check.
 const PRESENT_WORKING_SET: usize = 5_000;
+/// In game mode, the presence check only needs a sample to pick one item from.
+const GAME_PRESENCE_SAMPLE: usize = 50;
 const PRESENCE_CHUNK: usize = 1_000;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -150,6 +152,8 @@ async fn run_precomputed(
     if candidates.len() >= PRESENT_WORKING_SET {
         *note = Some(format!("Present-language results are limited to the top {PRESENT_WORKING_SET} candidates."));
     }
+    // A game only shows one item, so check presence for a sample instead of all.
+    let candidates = if game { pick_random(candidates, GAME_PRESENCE_SAMPLE) } else { candidates };
     let have = filter_by_presence(&candidates, params).await?;
     let candidates: Vec<Candidate> = candidates.into_iter().filter(|candidate| have.contains(&candidate.q)).collect();
     if game {
@@ -223,7 +227,8 @@ async fn filter_by_presence(candidates: &[Candidate], params: &SearchParams) -> 
     if candidates.is_empty() {
         return Ok(have);
     }
-    let client = sparql_client()?;
+    // Interactive: one retry, not a minute of backoff.
+    let client = sparql_client_with_retries(1)?;
     for chunk in candidates.chunks(PRESENCE_CHUNK) {
         let ids: Vec<u32> = chunk.iter().map(|candidate| candidate.q).collect();
         let query = builder::build_presence_query(&ids, params.present_type, &params.present_languages);

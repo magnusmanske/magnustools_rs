@@ -13,11 +13,14 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
+use tokio::task::JoinSet;
 
 const MAX_DEPTH: u32 = 5;
 const MAX_FILES: usize = 2000;
 /// Titles per `imageinfo` request.
 const BATCH: usize = 50;
+/// `imageinfo` requests at once.
+const CONCURRENT: usize = 8;
 const FILE_NAMESPACES: &[&str] = &["file", "image", "datei", "bild"];
 
 #[derive(Debug, Deserialize)]
@@ -136,19 +139,41 @@ async fn media_info(
     wiki: &Wiki,
     files: &[String],
 ) -> anyhow::Result<HashMap<String, MediaInfo>> {
-    let mut info = HashMap::new();
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(CONCURRENT));
+    let mut tasks = JoinSet::new();
     for batch in files.chunks(BATCH) {
+        let http = http.clone();
+        let wiki = wiki.clone();
         let titles = batch.iter().map(|f| format!("File:{f}")).collect::<Vec<_>>().join("|");
-        let params =
-            [("action", "query"), ("prop", "imageinfo"), ("iiprop", "mediatype|metadata"), ("titles", titles.as_str())];
-        let json = mediawiki::api(http, wiki, &params).await?;
-        for page in json["query"]["pages"].as_array().into_iter().flatten() {
-            let Some(title) = page["title"].as_str() else { continue };
-            let name = ucfirst(title.split_once(':').map_or(title, |(_, n)| n)).into_owned();
-            let ii = &page["imageinfo"][0];
-            let is_media = matches!(ii["mediatype"].as_str(), Some("AUDIO" | "VIDEO"));
-            info.insert(name, MediaInfo { is_media, seconds: length(&ii["metadata"]) });
-        }
+        let semaphore = semaphore.clone();
+        tasks.spawn(async move {
+            let _permit = semaphore.acquire_owned().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            let params = [
+                ("action", "query"),
+                ("prop", "imageinfo"),
+                ("iiprop", "mediatype|metadata"),
+                ("titles", titles.as_str()),
+            ];
+            let json = mediawiki::api(&http, &wiki, &params).await?;
+            let entries: Vec<(String, MediaInfo)> = json["query"]["pages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|page| {
+                    let title = page["title"].as_str()?;
+                    let name = ucfirst(title.split_once(':').map_or(title, |(_, n)| n)).into_owned();
+                    let ii = &page["imageinfo"][0];
+                    let is_media = matches!(ii["mediatype"].as_str(), Some("AUDIO" | "VIDEO"));
+                    Some((name, MediaInfo { is_media, seconds: length(&ii["metadata"]) }))
+                })
+                .collect();
+            Ok::<_, anyhow::Error>(entries)
+        });
+    }
+    let mut info = HashMap::new();
+    while let Some(result) = tasks.join_next().await {
+        let entries = result??;
+        info.extend(entries);
     }
     Ok(info)
 }

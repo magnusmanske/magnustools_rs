@@ -389,11 +389,19 @@ async fn login_verify(state: &AppState, jar: PrivateCookieJar, request: &Request
 async fn logged_in_user(state: &AppState, jar: &PrivateCookieJar) -> Option<String> {
     let oauth = state.uploader_oauth.as_ref()?;
     let token = SESSION.access_token(jar)?;
-    let answer = oauth
-        .api(&Wiki::wikidata().api_url(), Some(&token), &[("action", "query"), ("meta", "userinfo")])
+    // Cached per access token, as every page render asks.
+    let key = crate::buggregator::sha256_hex(token.key.as_bytes());
+    let name = state
+        .user_names
+        .get_or_fetch(key, async move || {
+            let answer = oauth
+                .api(&Wiki::wikidata().api_url(), Some(&token), &[("action", "query"), ("meta", "userinfo")])
+                .await?;
+            Ok::<String, anyhow::Error>(answer["query"]["userinfo"]["name"].as_str().unwrap_or_default().to_string())
+        })
         .await
         .ok()?;
-    answer["query"]["userinfo"]["name"].as_str().map(str::to_string)
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 async fn display_rows(
