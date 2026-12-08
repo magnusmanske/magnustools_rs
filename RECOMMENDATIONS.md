@@ -16,15 +16,10 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 ## P2 — Correctness bugs
 
 ### Buggregator
-- `update/forge.rs:203-205, 308-316`: issues that already exist (matched by URL) never get `ensure_mapping`. Rows without a `git_issue` mapping (legacy imports, see `dedupe.rs`) are therefore never auto-closed.
 - `update/forge.rs:188, 279-283`, `update/phabricator.rs:177-178`: status is written directly, bypassing `issues::set_status`, so changes aren't logged. A manual CLOSED on an issue that is still open upstream is reopened every hour. Fix: go through `set_status`, and only when the status actually changes.
 - `dashboard/ingest.rs:43-70, 156-165`: a push does many writes with no transaction, and the series `INSERT` isn't idempotent. Two replicas pushing a new series at the same time cause a 500 after partial writes. The revive step (90-98) also runs before the gap check, so a push rejected with 429 can still revive a dead instance. Fix: wrap the push in a transaction, use `ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)`, and run the gap check first.
-- `dashboard/ingest.rs:178`: `INSERT IGNORE` hides every error, not just duplicate keys. Fix: use `ON DUPLICATE KEY UPDATE`.
 - `update/wiki.rs:79-84`: SECTIONS issues are keyed by `(label, page)` under a case-insensitive collation. Two sections with the same heading on one page overwrite each other's issue on every run.
 - No code path closes wiki issues whose section was archived or removed, so they stay OPEN forever. This needs a decision on the intended behaviour.
-
-### Tools
-- `add_information.rs:186, 200`: `imageinfo[0].user` is the *latest* uploader, so re-uploaders are named as `{{self}}` author.
 
 ## P3 — Performance
 
