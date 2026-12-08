@@ -239,8 +239,14 @@ struct Term {
 /// The languages that share one label value.
 struct LabelGroup {
     value: String,
-    languages: String,
+    languages: Vec<String>,
     highlight: bool,
+}
+
+impl LabelGroup {
+    fn languages_text(&self) -> String {
+        self.languages.join(", ")
+    }
 }
 
 struct SiteLink {
@@ -481,7 +487,7 @@ fn parse_detail(entity: &Value, params: &query::SearchParams) -> Option<ItemDeta
         .into_iter()
         .map(|(value, languages)| LabelGroup {
             highlight: languages.iter().any(|language| is_present(language, params)),
-            languages: languages.join(", "),
+            languages,
             value,
         })
         .collect();
@@ -593,7 +599,7 @@ fn label_in_language(detail: &ItemDetail, language: &str) -> Option<String> {
     detail
         .labels
         .iter()
-        .find(|group| group.languages.split(", ").any(|code| code == language))
+        .find(|group| group.languages.iter().any(|code| code == language))
         .map(|group| group.value.clone())
 }
 
@@ -963,10 +969,10 @@ mod tests {
 
         // One label value, the languages that share it, present language first.
         assert_eq!(detail.labels[0].value, "Foo");
-        assert_eq!(detail.labels[0].languages, "pt, de, en");
+        assert_eq!(detail.labels[0].languages, ["pt", "de", "en"]);
         assert!(detail.labels[0].highlight);
         assert_eq!(detail.labels[1].value, "Bar");
-        assert_eq!(detail.labels[1].languages, "fr");
+        assert_eq!(detail.labels[1].languages, ["fr"]);
         assert!(!detail.labels[1].highlight);
 
         assert_eq!(detail.descriptions[0].language, "pt");

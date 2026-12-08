@@ -111,7 +111,7 @@
       {% if detail.labels.is_empty() %}<p class="muted">None.</p>{% else %}
       <ul class="lang-list">
         {% for label in detail.labels %}
-        <li{% if label.highlight %} class="present"{% endif %}>{% if edit_fields.is_empty() %}<span class="lang">{{ label.languages }}</span> {{ label.value }}{% else %}<button type="button" class="fill" data-value="{{ label.value }}" title="Use this label"><span class="lang">{{ label.languages }}</span> {{ label.value }}</button>{% endif %}</li>
+        <li{% if label.highlight %} class="present"{% endif %}>{% if edit_fields.is_empty() %}<span class="lang">{{ label.languages_text() }}</span> {{ label.value }}{% else %}<button type="button" class="fill" data-value="{{ label.value }}" title="Use this label"><span class="lang">{{ label.languages_text() }}</span> {{ label.value }}</button>{% endif %}</li>
         {% endfor %}
       </ul>
       {% endif %}
