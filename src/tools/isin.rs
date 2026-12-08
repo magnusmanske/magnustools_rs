@@ -2,8 +2,6 @@
 //! Securities Identification Number), from the wiki's
 //! `User:Magnus Manske/ISIN` page, with `%ISIN%` filled in.
 
-use crate::cache::TimedMap;
-use crate::mediawiki;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
 use crate::wiki::{Wiki, default_language, default_project};
@@ -12,12 +10,8 @@ use axum::extract::State;
 use axum::response::Html;
 use serde::Deserialize;
 use std::sync::Arc;
-use std::time::Duration;
 
 const CONFIG_PAGE: &str = "User:Magnus Manske/ISIN";
-/// The page, rendered, per wiki: it rarely changes, and was the one request
-/// each page made.
-static PAGES: TimedMap<String, Option<String>> = TimedMap::new(Duration::from_secs(600), 1000);
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -120,9 +114,7 @@ pub async fn handler(
     };
     page.isin = isin.0.clone();
     let wiki = Wiki::new(&page.language, &page.project)?;
-    let template = PAGES
-        .get_or_fetch(wiki.host().to_string(), async || mediawiki::page_html(&state.http, &wiki, CONFIG_PAGE).await)
-        .await?;
+    let template = crate::tools::config_page::cached(&state, &wiki, CONFIG_PAGE).await?;
     match template.as_deref() {
         Some(html) => {
             page.links_html = Some(fill_in(html, &isin));

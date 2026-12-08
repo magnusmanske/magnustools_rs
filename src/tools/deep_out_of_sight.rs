@@ -11,7 +11,6 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use wikimisc::escape;
 
 const TITLE: &str = "Deep out-of-sight";
 const DEFAULT_DEPTH: u32 = 1;
@@ -342,19 +341,9 @@ fn rss(request: &Request, category: &str, results: &Results) -> String {
     let link = format!("{}/deep_out_of_sight/", sighting::TOOL_BASE);
     let mut body = sighting::rss_header(&title, &link, &request.language);
     for group in &results.groups {
-        let mut description = String::from("<ol>");
-        for page in &group.pages {
-            let note = match &page.note {
-                Some(note) => format!(" ({})", escape::html(&note.text())),
-                None => String::new(),
-            };
-            description.push_str(&format!(
-                "<li><a href=\"{}\">{}</a>{note}</li>",
-                escape::html(&page.url),
-                escape::html(&page.title)
-            ));
-        }
-        description.push_str("</ol>");
+        let description = sighting::rss_list(
+            group.pages.iter().map(|page| (page.url.as_str(), page.title.as_str(), page.note.as_ref().map(Note::text))),
+        );
         body.push_str(&sighting::rss_item(&format!("Category:{}", group.title), &group.url, &description));
     }
     body.push_str(sighting::rss_footer());

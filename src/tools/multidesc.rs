@@ -379,7 +379,7 @@ fn clean_paragraph(paragraph: &str, language: &str, directlinks: bool, title: Op
     if directlinks && let Some(title) = title {
         paragraph.push_str(&format!(" (&rarr;[[:{language}:{title}|{title}]])"));
     }
-    paragraph.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::text::collapse_whitespace(&paragraph)
 }
 
 fn remove_templates(text: &str) -> String {
@@ -515,7 +515,7 @@ fn normalize_image(image: &str) -> String {
 }
 
 fn clean_description(description: &str) -> String {
-    let description = description.replace('|', "/").split_whitespace().collect::<Vec<_>>().join(" ");
+    let description = crate::text::collapse_whitespace(&description.replace('|', "/"));
     if description.is_empty() || description.ends_with('.') { description } else { format!("{description}.") }
 }
 

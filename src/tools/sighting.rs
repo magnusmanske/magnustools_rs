@@ -103,6 +103,21 @@ pub(super) fn rss_item(title: &str, link: &str, description: &str) -> String {
     )
 }
 
+/// An RSS item's HTML description: its pages as an ordered list, each with an
+/// optional note after the link (e.g. how far it is out of sight).
+pub(super) fn rss_list<'a>(pages: impl IntoIterator<Item = (&'a str, &'a str, Option<String>)>) -> String {
+    let mut description = String::from("<ol>");
+    for (url, title, note) in pages {
+        description.push_str(&format!("<li><a href=\"{}\">{}</a>", escape::html(url), escape::html(title)));
+        if let Some(note) = note {
+            description.push_str(&format!(" ({})", escape::html(&note)));
+        }
+        description.push_str("</li>");
+    }
+    description.push_str("</ol>");
+    description
+}
+
 pub(super) fn rss_footer() -> &'static str {
     "</channel></rss>"
 }
@@ -153,5 +168,17 @@ mod tests {
         assert!(item.contains("<description>&lt;a href=&quot;x&amp;y&quot;&gt;t&lt;/a&gt;</description>"));
         assert_eq!(rss_guid("x"), rss_guid("x"));
         assert_ne!(rss_guid("x"), rss_guid("y"));
+    }
+
+    #[test]
+    fn rss_lists_pages_with_their_notes() {
+        let list = rss_list([
+            ("https://x.org/?a=1&b=2", "A & B", None),
+            ("https://x.org/2", "C", Some("2 revisions".to_string())),
+        ]);
+        assert_eq!(
+            list,
+            "<ol><li><a href=\"https://x.org/?a=1&amp;b=2\">A &amp; B</a></li><li><a href=\"https://x.org/2\">C</a> (2 revisions)</li></ol>"
+        );
     }
 }

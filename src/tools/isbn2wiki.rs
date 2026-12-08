@@ -190,9 +190,9 @@ fn render_book(isbn: &str, book: &Book, format: Format, language: &'static str) 
             let wiki = wiki_line(isbn, book);
             format!("{wiki}\n{}", plain_line(&wiki))
         }
-        Format::CiteBook => citation_cite_book(isbn, book, language),
-        Format::Literatur => citation_literatur(isbn, book, language),
-        Format::Ouvrage => citation_ouvrage(isbn, book, language),
+        Format::CiteBook => citation(isbn, book, language, &CITE_BOOK),
+        Format::Literatur => citation(isbn, book, language, &LITERATUR),
+        Format::Ouvrage => citation(isbn, book, language, &OUVRAGE),
     }
 }
 
@@ -223,70 +223,100 @@ fn plain_line(line: &str) -> String {
     line.replace("[[", "").replace("]]", "")
 }
 
-fn citation_cite_book(isbn: &str, book: &Book, language: &'static str) -> String {
-    let mut fields = author_fields(book, "last", "first");
-    fields.push(("title".to_string(), book.title.clone()));
-    if let Some(subtitle) = &book.subtitle {
-        fields.push(("subtitle".to_string(), subtitle.clone()));
-    }
-    fields.push(("publisher".to_string(), book.publisher.clone()));
-    fields.push(("location".to_string(), book.places.join(", ")));
-    fields.push(("date".to_string(), book.year.clone()));
-    if let Some(pages) = book.pages {
-        fields.push(("pages".to_string(), pages.to_string()));
-    }
-    fields.push(("isbn".to_string(), book_isbn(isbn, book)));
-    if let Some(doi) = &book.ids.crossref_doi {
-        fields.push(("doi".to_string(), doi.clone()));
-    }
-    if language != "en" {
-        fields.push(("language".to_string(), language.to_string()));
-    }
-    template_line("cite book", &fields)
+/// How the authors go into a citation template.
+#[derive(Clone, Copy)]
+enum Authors {
+    /// `last1`/`first1`, …
+    Numbered { last: &'static str, first: &'static str },
+    /// The full name under `first`, then `prefix2`, `prefix3`, …
+    Full { first: &'static str, prefix: &'static str },
 }
 
-fn citation_literatur(isbn: &str, book: &Book, language: &'static str) -> String {
-    let mut fields = full_author_fields(book, "Autor", "Autor");
-    fields.push(("Titel".to_string(), book.title.clone()));
-    if let Some(subtitle) = &book.subtitle {
-        fields.push(("TitelErg".to_string(), subtitle.clone()));
-    }
-    fields.push(("Verlag".to_string(), book.publisher.clone()));
-    fields.push(("Ort".to_string(), book.places.join(", ")));
-    fields.push(("Datum".to_string(), book.year.clone()));
-    if let Some(pages) = book.pages {
-        fields.push(("Seiten".to_string(), pages.to_string()));
-    }
-    fields.push(("ISBN".to_string(), book_isbn(isbn, book)));
-    if let Some(doi) = &book.ids.crossref_doi {
-        fields.push(("DOI".to_string(), doi.clone()));
-    }
-    if language != "de" {
-        fields.push(("Sprache".to_string(), language.to_string()));
-    }
-    template_line("Literatur", &fields)
+/// A citation template and the names it uses for the fields.
+struct CitationStyle {
+    template: &'static str,
+    authors: Authors,
+    title: &'static str,
+    subtitle: &'static str,
+    publisher: &'static str,
+    location: &'static str,
+    date: &'static str,
+    pages: &'static str,
+    isbn: &'static str,
+    doi: &'static str,
+    language: &'static str,
+    /// The wiki's own language; the field is left out for it.
+    default_language: &'static str,
 }
 
-fn citation_ouvrage(isbn: &str, book: &Book, language: &'static str) -> String {
-    let mut fields = full_author_fields(book, "auteur1", "auteur");
-    fields.push(("titre".to_string(), book.title.clone()));
+const CITE_BOOK: CitationStyle = CitationStyle {
+    template: "cite book",
+    authors: Authors::Numbered { last: "last", first: "first" },
+    title: "title",
+    subtitle: "subtitle",
+    publisher: "publisher",
+    location: "location",
+    date: "date",
+    pages: "pages",
+    isbn: "isbn",
+    doi: "doi",
+    language: "language",
+    default_language: "en",
+};
+
+const LITERATUR: CitationStyle = CitationStyle {
+    template: "Literatur",
+    authors: Authors::Full { first: "Autor", prefix: "Autor" },
+    title: "Titel",
+    subtitle: "TitelErg",
+    publisher: "Verlag",
+    location: "Ort",
+    date: "Datum",
+    pages: "Seiten",
+    isbn: "ISBN",
+    doi: "DOI",
+    language: "Sprache",
+    default_language: "de",
+};
+
+const OUVRAGE: CitationStyle = CitationStyle {
+    template: "Ouvrage",
+    authors: Authors::Full { first: "auteur1", prefix: "auteur" },
+    title: "titre",
+    subtitle: "sous-titre",
+    publisher: "éditeur",
+    location: "lieu",
+    date: "date",
+    pages: "pages",
+    isbn: "isbn",
+    doi: "doi",
+    language: "langue",
+    default_language: "fr",
+};
+
+fn citation(isbn: &str, book: &Book, language: &'static str, style: &CitationStyle) -> String {
+    let mut fields = match style.authors {
+        Authors::Numbered { last, first } => author_fields(book, last, first),
+        Authors::Full { first, prefix } => full_author_fields(book, first, prefix),
+    };
+    fields.push((style.title.to_string(), book.title.clone()));
     if let Some(subtitle) = &book.subtitle {
-        fields.push(("sous-titre".to_string(), subtitle.clone()));
+        fields.push((style.subtitle.to_string(), subtitle.clone()));
     }
-    fields.push(("éditeur".to_string(), book.publisher.clone()));
-    fields.push(("lieu".to_string(), book.places.join(", ")));
-    fields.push(("date".to_string(), book.year.clone()));
+    fields.push((style.publisher.to_string(), book.publisher.clone()));
+    fields.push((style.location.to_string(), book.places.join(", ")));
+    fields.push((style.date.to_string(), book.year.clone()));
     if let Some(pages) = book.pages {
-        fields.push(("pages".to_string(), pages.to_string()));
+        fields.push((style.pages.to_string(), pages.to_string()));
     }
-    fields.push(("isbn".to_string(), book_isbn(isbn, book)));
+    fields.push((style.isbn.to_string(), book_isbn(isbn, book)));
     if let Some(doi) = &book.ids.crossref_doi {
-        fields.push(("doi".to_string(), doi.clone()));
+        fields.push((style.doi.to_string(), doi.clone()));
     }
-    if language != "fr" {
-        fields.push(("langue".to_string(), language.to_string()));
+    if language != style.default_language {
+        fields.push((style.language.to_string(), language.to_string()));
     }
-    template_line("Ouvrage", &fields)
+    template_line(style.template, &fields)
 }
 
 fn book_isbn(isbn: &str, book: &Book) -> String {
@@ -384,17 +414,17 @@ mod tests {
     #[test]
     fn citation_templates() {
         let book = book();
-        let cite = citation_cite_book("978-3-423-30666-9", &book, "de");
+        let cite = citation("978-3-423-30666-9", &book, "de", &CITE_BOOK);
         assert!(cite.starts_with("{{cite book"));
         assert!(cite.contains("| last1 = Kater"));
         assert!(cite.contains("| first1 = Michael H."));
         assert!(cite.contains("| language = de"));
         assert!(cite.contains("| isbn = 978-3-423-30666-9"));
-        let literatur = citation_literatur("978-3-423-30666-9", &book, "de");
+        let literatur = citation("978-3-423-30666-9", &book, "de", &LITERATUR);
         assert!(literatur.starts_with("{{Literatur"));
         assert!(literatur.contains("| Autor = Michael H. Kater"));
         assert!(!literatur.contains("Sprache"));
-        let ouvrage = citation_ouvrage("978-3-423-30666-9", &book, "de");
+        let ouvrage = citation("978-3-423-30666-9", &book, "de", &OUVRAGE);
         assert!(ouvrage.starts_with("{{Ouvrage"));
         assert!(ouvrage.contains("| auteur1 = Michael H. Kater"));
         assert!(ouvrage.contains("| langue = de"));
@@ -409,7 +439,7 @@ mod tests {
         assert!(!line.contains("[[D]]"));
         book.title = "Assassin's Creed".to_string();
         assert!(wiki_line("978-3-423-30666-9", &book).contains("Assassin&#39;s Creed"));
-        let cite = citation_cite_book("978-3-423-30666-9", &book, "en");
+        let cite = citation("978-3-423-30666-9", &book, "en", &CITE_BOOK);
         assert!(!cite.contains("| B"));
     }
 

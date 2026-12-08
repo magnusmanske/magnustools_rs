@@ -43,6 +43,15 @@ pub fn php_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::E
     Ok(value.is_some_and(|value| !value.is_empty() && value != "0"))
 }
 
+/// `key=value&…`, URL-encoded for a query string.
+pub fn query_string(pairs: &[(&str, &str)]) -> String {
+    pairs
+        .iter()
+        .map(|(key, value)| format!("{key}={}", crate::wiki::percent_encode(value)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

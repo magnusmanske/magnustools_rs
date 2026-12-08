@@ -12,7 +12,6 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use wikimisc::escape;
 
 const TITLE: &str = "Deep InSight";
 const DEFAULT_DEPTH: u32 = 0;
@@ -156,15 +155,8 @@ fn rss(request: &Request, category: &str, results: &Results) -> String {
     let link = format!("{}/deep_insight/", sighting::TOOL_BASE);
     let mut body = sighting::rss_header(&title, &link, &request.language);
     for category in &results.categories {
-        let mut description = String::from("<ol>");
-        for page in &category.pages {
-            description.push_str(&format!(
-                "<li><a href=\"{}\">{}</a></li>",
-                escape::html(&page.url),
-                escape::html(&page.title)
-            ));
-        }
-        description.push_str("</ol>");
+        let description =
+            sighting::rss_list(category.pages.iter().map(|page| (page.url.as_str(), page.title.as_str(), None)));
         body.push_str(&sighting::rss_item(&format!("Category:{}", category.title), &category.url, &description));
     }
     body.push_str(sighting::rss_footer());

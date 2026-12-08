@@ -84,7 +84,7 @@ pub async fn handler(
                 return None;
             }
             Some(Entry {
-                title: display_title(&file),
+                title: track_title(&file),
                 url: format!("https://{}/wiki/Special:Redirect/file/{}", wiki.host(), wiki_urlencode(&file)),
                 seconds: info.and_then(|i| i.seconds),
             })
@@ -114,7 +114,7 @@ fn listed_files(wikitext: &str) -> Vec<String> {
 }
 
 /// The file name without extension, as a track title.
-fn display_title(file: &str) -> String {
+fn track_title(file: &str) -> String {
     let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem).replace('_', " ");
     crate::wiki::ucfirst(stem.trim()).into_owned()
 }
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn titles_and_playlist() {
-        assert_eq!(display_title("bach_fugue.oga"), "Bach fugue");
+        assert_eq!(track_title("bach_fugue.oga"), "Bach fugue");
         let entries = vec![
             Entry { title: "A".into(), url: "https://x/A.ogg".into(), seconds: Some(6) },
             Entry { title: "B".into(), url: "https://x/B.ogg".into(), seconds: None },

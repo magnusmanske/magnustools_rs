@@ -1,10 +1,11 @@
 //! `shortpages.php`: the pages shorter than 50 bytes, optionally without
 //! templates or with a single author.
 
+use super::erwin85;
 use crate::mediawiki;
 use crate::state::AppState;
 use crate::web::{AppError, Pager, Params, render};
-use crate::wiki::{Wiki, default_language, default_project, percent_encode};
+use crate::wiki::{Wiki, default_language, default_project};
 use askama::Template;
 use axum::extract::State;
 use axum::response::Html;
@@ -13,10 +14,6 @@ use std::sync::Arc;
 use wikimisc::mysql_async::prelude::Queryable;
 
 const MAX_LENGTH: u32 = 50;
-const DEFAULT_LIMIT: u64 = 100;
-const MAX_LIMIT: u64 = 500;
-/// A larger offset than this would only scan the replica.
-const MAX_OFFSET: u64 = 1_000_000;
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -62,21 +59,17 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     Params(request): Params<Request>,
 ) -> Result<Html<String>, AppError> {
-    let limit =
-        request.limit.as_deref().and_then(|l| l.trim().parse().ok()).unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let offset = request.offset.as_deref().and_then(|o| o.trim().parse().ok()).unwrap_or(0).min(MAX_OFFSET);
+    let limit = erwin85::limit(request.limit.as_deref());
+    let offset = erwin85::offset(request.offset.as_deref());
     let invert = request.invert;
     let mut page =
         Page { title: "Short pages [Erwin85]", request: &request, limit, invert, results: None, error: None };
-    let namespace = match request.namespaces.trim() {
-        "" => 0,
-        value => match value.parse() {
-            Ok(namespace) => namespace,
-            Err(_) => {
-                page.error = Some(format!("“{value}” is not a namespace ID."));
-                return render(&page);
-            }
-        },
+    let namespace = match erwin85::namespace(&request.namespaces) {
+        Ok(namespace) => namespace,
+        Err(message) => {
+            page.error = Some(message);
+            return render(&page);
+        }
     };
     let submitted = request.doit.is_some()
         || !request.namespaces.trim().is_empty()
@@ -102,11 +95,7 @@ async fn results(
     let wiki = Wiki::new(&request.lang, &request.family)?;
     let api = state.api(&wiki).await?;
     let mut conn = state.replicas.conn(&wiki, &["page", "templatelinks", "revision"]).await?;
-    let namespace_condition = match (namespace, invert) {
-        (-1, _) => "",
-        (_, true) => "AND page_namespace != ?",
-        (_, false) => "AND page_namespace = ?",
-    };
+    let namespace_condition = erwin85::namespace_condition("page_namespace", namespace, invert);
     let filter = match request.filter.trim() {
         "notemplates" => "AND NOT EXISTS (SELECT 1 FROM templatelinks WHERE tl_from=page_id)",
         "su" => "AND (SELECT COUNT(DISTINCT rev_actor) FROM revision WHERE rev_page=page_id) = 1",
@@ -156,8 +145,7 @@ fn page_url(request: &Request, namespace: i64, invert: bool, limit: u64, offset:
     if invert {
         params.push(("invert", "1"));
     }
-    let query: Vec<String> = params.iter().map(|(k, v)| format!("{k}={}", percent_encode(v))).collect();
-    format!("/shortpages/?{}", query.join("&"))
+    erwin85::url("/shortpages/", &params)
 }
 
 #[cfg(test)]

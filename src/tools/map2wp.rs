@@ -399,7 +399,7 @@ fn first_paragraph(html: &str) -> Option<String> {
         let Some(text_end) = after.find("</p>") else {
             break;
         };
-        let text = collapse_whitespace(&mediawiki::html_to_text(&after[..text_end]));
+        let text = crate::text::collapse_whitespace(&mediawiki::html_to_text(&after[..text_end]));
         if text.len() >= 50 && !text.to_lowercase().starts_with("errata") {
             return Some(truncate_words(&text, INTRO_CHARS));
         }
@@ -422,10 +422,6 @@ fn remove_tag_blocks(html: &str, tag: &str) -> String {
     }
     out.push_str(rest);
     out
-}
-
-fn collapse_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn truncate_words(text: &str, max: usize) -> String {

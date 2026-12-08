@@ -193,7 +193,7 @@ fn parse_bibtex(bibtex: &str) -> HashMap<String, String> {
 
 fn clean_bibtex_value(value: &str) -> String {
     let value = value.replace(['{', '}'], "").replace("--", "-");
-    value.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::text::collapse_whitespace(&value)
 }
 
 /// The wiki code of a reference.
