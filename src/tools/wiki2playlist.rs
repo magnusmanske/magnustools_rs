@@ -113,9 +113,7 @@ fn listed_files(wikitext: &str) -> Vec<String> {
 /// The file name without extension, as a track title.
 fn display_title(file: &str) -> String {
     let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem).replace('_', " ");
-    let stem = stem.trim();
-    let mut chars = stem.chars();
-    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+    crate::wiki::ucfirst(stem.trim()).into_owned()
 }
 
 fn m3u(entries: &[Entry]) -> String {

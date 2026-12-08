@@ -20,8 +20,12 @@ const DEFAULT_DEPTH: u32 = 3;
 const MAX_DEPTH: u32 = 6;
 /// Pages per tree.
 const MAX_PAGES: usize = 10_000;
+/// One counterpart article: (here, language, title there, URL there).
+type Counterpart = (String, String, String, String);
 /// Other Wikipedias to compare with.
 const MAX_WIKIS: usize = 60;
+/// Other Wikipedias queried at once.
+const CONCURRENT_WIKIS: usize = 8;
 
 #[derive(Debug, Deserialize)]
 #[serde(default)]
@@ -76,34 +80,59 @@ pub async fn handler(
     render(&Page { title: "Forest for the trees", request: &request, depth, results })
 }
 
-async fn results(state: &AppState, wiki: &Wiki, category: &str, depth: u32) -> Result<Results, AppError> {
+async fn results(state: &Arc<AppState>, wiki: &Wiki, category: &str, depth: u32) -> Result<Results, AppError> {
     let category = mediawiki::strip_namespace(category, &["category"]).unwrap_or(category);
     let here_tree: HashSet<String> = tree(state, wiki, category, depth).await?.into_iter().collect();
     // The language code, as `ll_lang` has it.
-    let language = wiki.host().split('.').next().unwrap_or_default();
+    let language = wiki.host().split('.').next().unwrap_or_default().to_string();
 
     // Article here (database title) → (language, article there, its URL).
     let mut found: BTreeMap<String, Vec<(String, String, String)>> = BTreeMap::new();
     let mut counterparts = category_langlinks(&state.http, wiki, category).await?;
     counterparts.truncate(MAX_WIKIS);
+    let counterpart_count = counterparts.len();
+    // Query the other wikis concurrently, but keep the counterparts' order.
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(CONCURRENT_WIKIS));
+    let mut tasks = tokio::task::JoinSet::new();
+    for (index, (other, other_category)) in counterparts.into_iter().enumerate() {
+        let state = state.clone();
+        let language = language.clone();
+        let semaphore = semaphore.clone();
+        let other_language = other.host().split('.').next().unwrap_or_default().to_string();
+        tasks.spawn(async move {
+            let _permit = semaphore.acquire_owned().await.ok()?;
+            let links = match links_here(&state, &other, &other_category, depth, &language).await {
+                Ok(links) => links,
+                Err(e) => {
+                    // One wiki out of reach should not spoil the rest.
+                    tracing::warn!("forest4trees: skipping {other}: {e:#}");
+                    return None;
+                }
+            };
+            let entries: Vec<Counterpart> = links
+                .into_iter()
+                .map(|(there, here)| {
+                    (here.replace(' ', "_"), other_language.clone(), display_title(&there), other.page_url(&there))
+                })
+                .collect();
+            Some((index, entries))
+        });
+    }
+    let mut outcomes: Vec<Option<Vec<Counterpart>>> = (0..counterpart_count).map(|_| None).collect();
     let mut skipped = 0;
-    for (other, other_category) in &counterparts {
-        let links = match links_here(state, other, other_category, depth, language).await {
-            Ok(links) => links,
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(Some((index, entries))) => outcomes[index] = Some(entries),
+            Ok(None) => skipped += 1,
             Err(e) => {
-                // One wiki out of reach should not spoil the rest.
-                tracing::warn!("forest4trees: skipping {other}: {e:#}");
+                tracing::warn!("forest4trees: wiki query task failed: {e:#}");
                 skipped += 1;
-                continue;
             }
-        };
-        let other_language = other.host().split('.').next().unwrap_or_default();
-        for (there, here) in links {
-            let here = here.replace(' ', "_");
-            if !here_tree.contains(&here) {
-                let url = other.page_url(&there);
-                found.entry(here).or_default().push((other_language.to_string(), display_title(&there), url));
-            }
+        }
+    }
+    for (here, other_language, there, url) in outcomes.into_iter().flatten().flatten() {
+        if !here_tree.contains(&here) {
+            found.entry(here).or_default().push((other_language, there, url));
         }
     }
     let mut missing: Vec<Missing> = found
@@ -111,7 +140,7 @@ async fn results(state: &AppState, wiki: &Wiki, category: &str, depth: u32) -> R
         .map(|(title, others)| Missing { url: wiki.page_url(&title), title: display_title(&title), others })
         .collect();
     missing.sort_by(|a, b| b.others.len().cmp(&a.others.len()).then_with(|| a.title.cmp(&b.title)));
-    Ok(Results { pages: here_tree.len(), languages: counterparts.len() - skipped, missing })
+    Ok(Results { pages: here_tree.len(), languages: counterpart_count - skipped, missing })
 }
 
 /// `(article there, its counterpart here)` for the articles of a tree on `other`.

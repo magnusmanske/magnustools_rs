@@ -321,8 +321,7 @@ fn upload_name(newfile: &str, url: &str) -> String {
         name => name,
     };
     let name = name.replace(' ', "_");
-    let mut chars = name.chars();
-    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+    crate::wiki::ucfirst(&name).into_owned()
 }
 
 /// From `blockwarnings`: absent, empty, `0` or `false` blocks nothing; `1` or

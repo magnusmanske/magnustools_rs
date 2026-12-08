@@ -19,6 +19,8 @@ const DEFAULT_DEPTH: u32 = 1;
 const REVISIONS: usize = 20;
 /// API calls for extended notes; a huge category would otherwise take minutes.
 const MAX_NOTES: usize = 100;
+/// Extended notes fetched at once.
+const NOTES_CONCURRENT: usize = 8;
 
 #[derive(Debug, Deserialize)]
 #[serde(default)]
@@ -187,7 +189,7 @@ pub async fn handler(
 }
 
 async fn results(
-    state: &AppState,
+    state: &Arc<AppState>,
     wiki: &Wiki,
     category: &str,
     depth: u32,
@@ -240,12 +242,29 @@ async fn results(
 
     let mut notes_capped = false;
     if extended {
-        for (index, hit) in hits.iter_mut().enumerate() {
-            if index >= MAX_NOTES {
-                notes_capped = true;
-                break;
+        notes_capped = hits.len() > MAX_NOTES;
+        // The note requests are independent; fetch a few at a time.
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(NOTES_CONCURRENT));
+        let mut tasks = tokio::task::JoinSet::new();
+        for (index, hit) in hits.iter().take(MAX_NOTES).enumerate() {
+            let state = state.clone();
+            let wiki = wiki.clone();
+            let title = hit.title.clone();
+            let stable = hit.stable;
+            let semaphore = semaphore.clone();
+            tasks.spawn(async move {
+                let _permit = semaphore.acquire_owned().await.ok()?;
+                Some((index, note(&state, &wiki, &title, stable).await))
+            });
+        }
+        let mut notes: Vec<Option<Note>> = (0..hits.len().min(MAX_NOTES)).map(|_| None).collect();
+        while let Some(result) = tasks.join_next().await {
+            if let Ok(Some((index, note))) = result {
+                notes[index] = note;
             }
-            hit.note = note(state, wiki, &hit.title, hit.stable).await;
+        }
+        for (hit, note) in hits.iter_mut().zip(notes) {
+            hit.note = note;
         }
     }
 
