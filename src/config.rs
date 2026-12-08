@@ -2,7 +2,7 @@
 //! See `config.json.template` for the shape.
 
 use crate::tool_db::ToolDbConfig;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use wikimisc::telemetry::TelemetryConfig;
@@ -157,6 +157,14 @@ impl Config {
             .or_else(|| std::env::var("GITHUB_TOKEN").ok())
             .map(|token| token.trim().to_string())
             .filter(|token| !token.is_empty());
+        // Used by concatenation (`{public_url}/buggregator/`), so keep it
+        // without a trailing slash and reject anything that is not a URL.
+        let public_url = url::Url::parse(&config.public_url)
+            .with_context(|| format!("public_url is not a URL: {}", config.public_url))?;
+        if !matches!(public_url.scheme(), "http" | "https") {
+            bail!("public_url must be an http or https URL");
+        }
+        config.public_url = public_url.as_str().trim_end_matches('/').to_string();
         let dir = path.parent().unwrap_or(Path::new("."));
         config.public_html = config.public_html.map(|p| dir.join(p));
         config.flickr_key_file = config.flickr_key_file.map(|f| dir.join(f));
@@ -195,6 +203,13 @@ mod tests {
         assert_eq!(config.monitor.status_page, dir.path().join("tool_status.html"));
         assert_eq!(config.terminator_db.database, "{user}__terminator_p");
         assert!(config.telemetry.token.is_none());
+    }
+
+    #[test]
+    fn public_url_is_validated_and_normalised() {
+        assert_eq!(load(r#"{"public_url": "https://example.org/"}"#).0.unwrap().public_url, "https://example.org");
+        assert!(load(r#"{"public_url": "not a url"}"#).0.is_err());
+        assert!(load(r#"{"public_url": "ftp://example.org"}"#).0.is_err());
     }
 
     #[test]
