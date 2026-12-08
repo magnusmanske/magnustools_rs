@@ -36,8 +36,20 @@ pub(super) async fn from_wiki_pages(
     };
     let pages: Vec<(u64, String, String, Option<u64>, String)> = conn.query(query).await?;
     for (page_id, dbname, page, tool_hint, mode) in pages {
-        let wiki = Wiki::from_dbname(&dbname)?;
-        let text = mediawiki::page_wikitext(&state.http, &wiki, &page).await?.unwrap_or_default();
+        let wiki = match Wiki::from_dbname(&dbname) {
+            Ok(wiki) => wiki,
+            Err(e) => {
+                tracing::warn!("wiki update: skipping {dbname}/{page}: {e:#}");
+                continue;
+            }
+        };
+        let text = match mediawiki::page_wikitext(&state.http, &wiki, &page).await {
+            Ok(text) => text.unwrap_or_default(),
+            Err(e) => {
+                tracing::warn!("wiki update: skipping {dbname}/{page}: {e:#}");
+                continue;
+            }
+        };
         let sections = match mode.as_str() {
             // A single discussion page, such as a Community Wishlist proposal.
             "PAGE" => vec![(page_label(&page, &text), text.clone())],

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Who may edit issues and acknowledge alerts.
-const WRITE_ACCESS: &[&str] = &["Magnus Manske"];
+const WRITE_ACCESS: &[&str] = &[crate::buggregator::MAINTAINER];
 const SESSION: Session = Session { name: "buggregator_auth", path: "/buggregator" };
 /// The consumer is registered on mediawiki.org.
 const API_URL: &str = "https://www.mediawiki.org/w/api.php";
@@ -30,14 +30,15 @@ pub async fn handler(
 ) -> Response {
     let jar = state.cookies(&headers);
     let get = |key: &str| params.get(key).cloned();
-    let Some(oauth) = state.buggregator_oauth.as_ref() else {
-        return answer(json!({"status": "Login is not configured"}));
-    };
+    let oauth = state.buggregator_oauth.as_ref();
     if get("denied").is_some() || get("oauth_problem").is_some() {
         tracing::info!("buggregator OAuth login declined");
         return Redirect::to(&format!("{}/buggregator/", state.config.public_url)).into_response();
     }
     if let (Some(verifier), Some(token)) = (get("oauth_verifier"), get("oauth_token")) {
+        let Some(oauth) = oauth else {
+            return Redirect::to(&format!("{}/buggregator/", state.config.public_url)).into_response();
+        };
         return login_callback(oauth, jar, &verifier, &token, &state.config.public_url).await;
     }
     let request = Request { state: &state, oauth, jar: &jar, headers: &headers, method: &method, get: &get };
@@ -55,6 +56,16 @@ fn answer(out: Value) -> Response {
     Json(out).into_response()
 }
 
+/// An optional row id: empty means none (e.g. remove the tool), garbage is an
+/// error rather than silently becoming id 0.
+fn optional_id(value: &str) -> Result<Option<u64>, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    value.parse::<u64>().map(Some).map_err(|_| format!("'{value}' is not a valid ID"))
+}
+
 enum Reply {
     Json(Map<String, Value>),
     Redirect(String, PrivateCookieJar),
@@ -62,7 +73,8 @@ enum Reply {
 
 struct Request<'a, F: Fn(&str) -> Option<String>> {
     state: &'a AppState,
-    oauth: &'a OAuth,
+    /// Absent when OAuth is not configured; read-only actions still work.
+    oauth: Option<&'a OAuth>,
     jar: &'a PrivateCookieJar,
     headers: &'a HeaderMap,
     method: &'a Method,
@@ -77,8 +89,12 @@ impl<F: Fn(&str) -> Option<String>> Request<'_, F> {
         let now = dashboard::now();
         match action {
             "authorize" => {
+                let Some(oauth) = self.oauth else {
+                    out.insert("status".to_string(), "Login is not configured".into());
+                    return Ok(Reply::Json(out));
+                };
                 let callback = format!("{}/buggregator/api.php", self.state.config.public_url);
-                let (request_token, url) = self.oauth.initiate(&callback).await?;
+                let (request_token, url) = oauth.initiate(&callback).await?;
                 let jar = SESSION.with_request_token(self.jar.clone(), &request_token);
                 return Ok(Reply::Redirect(url, jar));
             }
@@ -126,7 +142,14 @@ impl<F: Fn(&str) -> Option<String>> Request<'_, F> {
             }
             "set_issue_status" | "set_issue_tool" => {
                 let (issue_id, status) = (number("issue_id"), text("new_status"));
-                let status = self.set_issue(action, issue_id, &status, number("new_tool_id"), &mut out).await?;
+                let tool_id = match optional_id(&text("new_tool_id")) {
+                    Ok(id) => id,
+                    Err(message) => {
+                        out.insert("status".to_string(), message.into());
+                        return Ok(Reply::Json(out));
+                    }
+                };
+                let status = self.set_issue(action, issue_id, &status, tool_id, &mut out).await?;
                 out.insert("status".to_string(), status.into());
             }
             "dashboard" => {
@@ -221,7 +244,7 @@ impl<F: Fn(&str) -> Option<String>> Request<'_, F> {
         action: &str,
         issue_id: u64,
         status: &str,
-        tool_id: u64,
+        tool_id: Option<u64>,
         out: &mut Map<String, Value>,
     ) -> anyhow::Result<String> {
         if *self.method != Method::POST {
@@ -243,10 +266,12 @@ impl<F: Fn(&str) -> Option<String>> Request<'_, F> {
         if action == "set_issue_status" {
             issues::set_status(&mut conn, issue_id, status, &user).await?;
         } else {
-            if tool_id != 0 && !issues::tool_exists(&mut conn, tool_id).await? {
+            if let Some(tool_id) = tool_id
+                && !issues::tool_exists(&mut conn, tool_id).await?
+            {
                 return Ok(format!("No tool with ID {tool_id}"));
             }
-            issues::set_tool(&mut conn, issue_id, (tool_id != 0).then_some(tool_id), &user).await?;
+            issues::set_tool(&mut conn, issue_id, tool_id, &user).await?;
         }
         out.insert("user".to_string(), user.into());
         Ok("OK".to_string())
@@ -255,11 +280,14 @@ impl<F: Fn(&str) -> Option<String>> Request<'_, F> {
     /// The user's rights as MediaWiki reports them (`query.userinfo`), which
     /// the front-end's login widget reads; an error object when logged out.
     async fn rights(&self) -> Value {
+        let Some(oauth) = self.oauth else {
+            return json!({"error": {"code": "notloggedin", "info": "Not logged in"}});
+        };
         let Some(token) = SESSION.access_token(self.jar) else {
             return json!({"error": {"code": "notloggedin", "info": "Not logged in"}});
         };
         let params = [("action", "query"), ("meta", "userinfo"), ("uiprop", "blockinfo|groups|rights")];
-        self.oauth.api(API_URL, Some(&token), &params).await.unwrap_or_else(|e| {
+        oauth.api(API_URL, Some(&token), &params).await.unwrap_or_else(|e| {
             tracing::warn!("userinfo: {e:#}");
             json!({"error": {"code": "unavailable", "info": "Could not reach the wiki"}})
         })
@@ -268,6 +296,7 @@ impl<F: Fn(&str) -> Option<String>> Request<'_, F> {
     /// The logged-in user's name, cached briefly per access token; `None` when
     /// logged out. An error means the wiki could not be reached.
     async fn user_name(&self) -> anyhow::Result<Option<String>> {
+        let Some(oauth) = self.oauth else { return Ok(None) };
         let Some(token) = SESSION.access_token(self.jar) else { return Ok(None) };
         let key = crate::buggregator::sha256_hex(token.key.as_bytes());
         let name = self
@@ -275,7 +304,7 @@ impl<F: Fn(&str) -> Option<String>> Request<'_, F> {
             .user_names
             .get_or_fetch(key, async move || {
                 let params = [("action", "query"), ("meta", "userinfo")];
-                let json = self.oauth.api(API_URL, Some(&token), &params).await?;
+                let json = oauth.api(API_URL, Some(&token), &params).await?;
                 Ok::<String, anyhow::Error>(json["query"]["userinfo"]["name"].as_str().unwrap_or_default().to_string())
             })
             .await?;

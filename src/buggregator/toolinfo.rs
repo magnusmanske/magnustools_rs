@@ -43,6 +43,11 @@ pub async fn handler(State(state): State<Arc<AppState>>) -> Result<Response, App
 
 type Row = (u64, String, String, String, String, String);
 
+/// A Toolhub tool name: lower case ASCII letters, digits, `_` and `-`.
+fn sanitize_name(name: String) -> String {
+    name.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c)).collect()
+}
+
 async fn load(state: &AppState) -> anyhow::Result<Vec<ToolInfo>> {
     let mut conn = state.tool_db.conn().await?;
     let repos: BTreeMap<u64, String> =
@@ -69,13 +74,14 @@ async fn load(state: &AppState) -> anyhow::Result<Vec<ToolInfo>> {
         if description.is_empty() {
             continue;
         }
-        let mut toolinfo_name: String = format!("mm_{name}")
-            .to_lowercase()
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c))
-            .collect();
+        let mut toolinfo_name = sanitize_name(format!("mm_{name}"));
         if names.contains(&toolinfo_name) {
-            toolinfo_name = format!("{toolinfo_name}_{subdomain}");
+            let base = toolinfo_name.clone();
+            let mut counter = 1;
+            while names.contains(&toolinfo_name) {
+                toolinfo_name = sanitize_name(format!("{base}_{subdomain}_{counter}"));
+                counter += 1;
+            }
         }
         names.insert(toolinfo_name.clone());
 
@@ -94,9 +100,9 @@ async fn load(state: &AppState) -> anyhow::Result<Vec<ToolInfo>> {
             name: toolinfo_name,
             title: name.replace('_', " "),
             description,
-            url,
+            url: crate::buggregator::safe_url(&url).unwrap_or_default(),
             keywords: words.join(", "),
-            author: "Magnus Manske",
+            author: crate::buggregator::MAINTAINER,
             repository: repos.get(&id).cloned().unwrap_or_default(),
         });
     }

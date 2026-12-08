@@ -9,6 +9,9 @@ use wikimisc::telemetry::Telemetry;
 
 /// How often a stopped web server is restarted before the process gives up.
 const MAX_SERVER_FAILURES: u8 = 5;
+/// A server that ran at least this long resets the failure count, so rare
+/// transient stops over weeks do not add up.
+const SERVER_FAILURE_WINDOW: Duration = Duration::from_secs(600);
 
 /// The magnustools web service; or, with a command, one of its jobs.
 #[derive(Debug, Parser)]
@@ -59,9 +62,13 @@ async fn main() -> Result<()> {
             Ok(address) => tracing::info!("listening on http://{address}"),
             Err(error) => tracing::warn!("cannot report the listen address: {error}"),
         }
+        let started = std::time::Instant::now();
         match wikimisc::server::serve(listener, router.clone()).await {
             Ok(()) => return Ok(()),
             Err(error) => {
+                if started.elapsed() >= SERVER_FAILURE_WINDOW {
+                    failures = 0;
+                }
                 failures += 1;
                 tracing::error!("web server stopped ({failures}): {error:#}");
                 wikimisc::telemetry::event(wikimisc::telemetry::Level::Error, format!("web server stopped: {error}"));

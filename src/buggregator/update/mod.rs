@@ -380,7 +380,9 @@ impl ToolMatcher {
                 continue;
             }
             let Some(id) = tool_ids.first().copied() else { continue };
-            let Ok(re) = Regex::new(&format!(r"(?i)\b{}\b", regex::escape(&name))) else { continue };
+            // Word-ish boundaries, not `\b`: tool names may start or end with
+            // punctuation (`what else?`), where `\b` never matches.
+            let Ok(re) = Regex::new(&format!(r"(?i)(?:^|\W){}(?:\W|$)", regex::escape(&name))) else { continue };
             if active_ids.contains(&id) && !GENERIC_TOOL_NAMES.contains(&name.as_str()) {
                 strict_matchers.push((re.clone(), id));
             }
