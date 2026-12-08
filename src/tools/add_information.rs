@@ -185,7 +185,32 @@ async fn file_info(http: &reqwest::Client, wiki: &Wiki, file: &str) -> anyhow::R
         ("iiprop", "user|commonmetadata"),
     ];
     let json = mediawiki::api(http, wiki, &params).await?;
-    Ok(parse_file_info(&json["query"]["pages"][0]))
+    let Some(mut info) = parse_file_info(&json["query"]["pages"][0]) else { return Ok(None) };
+    // `imageinfo.user` is the latest uploader; the log has the original one,
+    // which is the author for a `{{self}}` file.
+    if let Some(uploader) = original_uploader(http, wiki, file).await {
+        info.uploader = uploader;
+    }
+    Ok(Some(info))
+}
+
+/// The user who first uploaded `file`, from its upload log.
+async fn original_uploader(http: &reqwest::Client, wiki: &Wiki, file: &str) -> Option<String> {
+    let json = mediawiki::api(
+        http,
+        wiki,
+        &[
+            ("action", "query"),
+            ("list", "logevents"),
+            ("letype", "upload"),
+            ("letitle", file),
+            ("lelimit", "1"),
+            ("ledir", "newer"),
+        ],
+    )
+    .await
+    .ok()?;
+    json["query"]["logevents"][0]["user"].as_str().map(str::to_string)
 }
 
 fn parse_file_info(page: &Value) -> Option<FileInfo> {

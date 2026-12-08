@@ -201,6 +201,9 @@ async fn store_forge_issue(
     json: &Value,
 ) -> Result<()> {
     if let Some(issue_id) = known_forge_issue(conn, forge, number, repo.id, repo.html_url, issue_url).await? {
+        // A row matched by URL may lack the mapping (legacy imports), which the
+        // closing pass needs.
+        ensure_mapping(conn, issue_id, forge.site(), number, repo.id).await?;
         return update_forge_issue(conn, issue_id, forge, json, issue_url).await;
     }
     let issue = new_forge_issue(forge, json, repo.tool_id, issue_url);
