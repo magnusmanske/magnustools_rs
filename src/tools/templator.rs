@@ -15,11 +15,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 const CONFIG_PREFIX: &str = "Templator/";
-/// Between descriptions, to render them all in one go.
-const SPLIT: &str = "TEMPLATORSPLIT";
+/// Descriptions are rendered one by one; this many at once.
+const DESCRIPTIONS_CONCURRENT: usize = 8;
 
 static COMMENT: LazyLock<Regex> = LazyLock::new(|| regex(r"(?s)<!--.*?-->"));
-static SPLIT_HTML: LazyLock<Regex> = LazyLock::new(|| regex(&format!(r"(?:<p>)?\s*{SPLIT}\s*(?:</p>)?")));
+/// Wiki-editable descriptions may carry styling that would restyle our page.
+static STYLE_HTML: LazyLock<Regex> = LazyLock::new(|| regex(r"(?is)<style\b.*?</style>"));
 
 /// A `==` section: a template, or, without fields, a heading over the next ones.
 #[derive(Debug, PartialEq)]
@@ -260,22 +261,37 @@ fn groups(sections: &[Section], language: &str, current: &str) -> Vec<Group> {
     groups
 }
 
-/// The descriptions as HTML, rendered by that language's Wikipedia in one
-/// request; as plain text if that fails.
+/// The descriptions as HTML, each rendered by that language's Wikipedia in
+/// its own request (an unclosed tag in one must not affect the next); as
+/// plain text if a request fails. Styling is stripped.
 async fn descriptions_html(http: &reqwest::Client, language: &str, fields: &[Field]) -> Vec<String> {
     let plain = || fields.iter().map(|f| wikimisc::escape::html(&f.description).into_owned()).collect();
     let Ok(wiki) = Wiki::new(language, "wikipedia") else { return plain() };
-    let wikitext = fields.iter().map(|f| f.description.as_str()).collect::<Vec<_>>().join(&format!("\n\n{SPLIT}\n\n"));
-    match mediawiki::parse_to_html(http, &wiki, &wikitext).await {
-        Ok(html) => {
-            let parts: Vec<String> = SPLIT_HTML.split(&html).map(|p| p.trim().to_string()).collect();
-            if parts.len() == fields.len() { parts } else { plain() }
-        }
-        Err(e) => {
-            tracing::warn!("templator: {e:#}");
-            plain()
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(DESCRIPTIONS_CONCURRENT));
+    let mut tasks = tokio::task::JoinSet::new();
+    for (index, field) in fields.iter().enumerate() {
+        let http = http.clone();
+        let wiki = wiki.clone();
+        let description = field.description.clone();
+        let semaphore = semaphore.clone();
+        tasks.spawn(async move {
+            let Ok(_permit) = semaphore.acquire_owned().await else { return None };
+            let html = mediawiki::parse_to_html(&http, &wiki, &description).await.ok()?;
+            Some((index, STYLE_HTML.replace_all(&html, "").into_owned()))
+        });
+    }
+    let mut out: Vec<Option<String>> = vec![None; fields.len()];
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(Some((index, html))) => out[index] = Some(html),
+            Ok(None) => {}
+            Err(e) => tracing::warn!("templator: description render task failed: {e:#}"),
         }
     }
+    out.into_iter()
+        .enumerate()
+        .map(|(index, html)| html.unwrap_or_else(|| wikimisc::escape::html(&fields[index].description).into_owned()))
+        .collect()
 }
 
 #[cfg(test)]

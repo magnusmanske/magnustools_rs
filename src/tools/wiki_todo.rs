@@ -924,6 +924,7 @@ fn markup(raw: &str, values: &[(&str, Substitution<'_>)]) -> String {
     let raw = escape::unescape_html(raw);
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw.as_ref();
+    let mut open: Vec<&'static str> = vec![];
     while let Some(start) = rest.find('<') {
         push_text(&mut out, rest.get(..start).unwrap_or_default(), values);
         let after = rest.get(start..).unwrap_or_default();
@@ -941,10 +942,16 @@ fn markup(raw: &str, values: &[(&str, Substitution<'_>)]) -> String {
             rest = "";
             break;
         };
-        push_tag(&mut out, after.get(1..end).unwrap_or_default(), values);
+        push_tag(&mut out, after.get(1..end).unwrap_or_default(), values, &mut open);
         rest = after.get(end + 1..).unwrap_or_default();
     }
     push_text(&mut out, rest, values);
+    // Close whatever the configuration left open, so it cannot affect the page.
+    while let Some(tag) = open.pop() {
+        out.push_str("</");
+        out.push_str(tag);
+        out.push('>');
+    }
     out
 }
 
@@ -970,28 +977,46 @@ fn push_text(out: &mut String, text: &str, values: &[(&str, Substitution<'_>)]) 
     out.push_str(&escape::html(rest));
 }
 
-fn push_tag(out: &mut String, tag: &str, values: &[(&str, Substitution<'_>)]) {
+fn push_tag(out: &mut String, tag: &str, values: &[(&str, Substitution<'_>)], open: &mut Vec<&'static str>) {
     let closing = tag.starts_with('/');
     let name = tag.trim_start_matches('/').split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
-    match (name.as_str(), closing) {
-        ("a", false) => {
-            let Some(href) = href(tag) else { return };
-            let url = substitute_attribute(href, values);
-            if let Some(url) = safe_url(&url) {
-                out.push_str("<a href=\"");
-                out.push_str(&escape::html(url));
-                out.push_str("\" target=\"_blank\" rel=\"noopener noreferrer\">");
+    if name == "br" && !closing {
+        out.push_str("<br>");
+        return;
+    }
+    let tag_name: &'static str = match name.as_str() {
+        "a" => "a",
+        "i" => "i",
+        "b" => "b",
+        // `<nowiki>` and unknown tags go; their content stays as text.
+        _ => return,
+    };
+    if closing {
+        // A closing tag also closes anything opened after it, keeping the page balanced.
+        if let Some(position) = open.iter().rposition(|open| *open == tag_name) {
+            while open.len() > position {
+                if let Some(inner) = open.pop() {
+                    out.push_str("</");
+                    out.push_str(inner);
+                    out.push('>');
+                }
             }
         }
-        ("a", true) => out.push_str("</a>"),
-        ("i", false) => out.push_str("<i>"),
-        ("i", true) => out.push_str("</i>"),
-        ("b", false) => out.push_str("<b>"),
-        ("b", true) => out.push_str("</b>"),
-        ("br", false) => out.push_str("<br>"),
-        // `<nowiki>` and unknown tags go; their content stays as text.
-        _ => {}
+        return;
     }
+    if tag_name == "a" {
+        let Some(href) = href(tag) else { return };
+        let url = substitute_attribute(href, values);
+        let Some(url) = safe_url(&url) else { return };
+        out.push_str("<a href=\"");
+        out.push_str(&escape::html(url));
+        out.push_str("\" target=\"_blank\" rel=\"noopener noreferrer\">");
+    } else {
+        out.push('<');
+        out.push_str(tag_name);
+        out.push('>');
+    }
+    open.push(tag_name);
 }
 
 fn href(tag: &str) -> Option<&str> {
@@ -1086,8 +1111,12 @@ mod tests {
         assert_eq!(markup("a < b > c", &[]), "a &lt; b &gt; c");
         assert_eq!(markup("<nowiki>{{x}}</nowiki>", &[]), "{{x}}");
         assert_eq!(markup("<script>alert(1)</script>", &[]), "alert(1)");
-        assert_eq!(markup("<a href='javascript:alert(1)'>x</a>", &[]), "x</a>");
+        assert_eq!(markup("<a href='javascript:alert(1)'>x</a>", &[]), "x");
         assert_eq!(markup("<b onclick='x'>x</b>", &[]), "<b>x</b>");
+        // Unclosed and stray tags must not leak into the rest of the page.
+        assert_eq!(markup("<b>bold", &[]), "<b>bold</b>");
+        assert_eq!(markup("<b><i>x</b>", &[]), "<b><i>x</i></b>");
+        assert_eq!(markup("x</b>", &[]), "x");
     }
 
     #[test]
