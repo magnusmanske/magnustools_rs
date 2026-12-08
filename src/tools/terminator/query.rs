@@ -268,8 +268,14 @@ fn pick_random(rows: Vec<Candidate>, count: usize) -> Vec<Candidate> {
 }
 
 pub(super) fn sparql_client() -> Result<SparqlClient, AppError> {
+    sparql_client_with_retries(3)
+}
+
+/// A WDQS client retrying transient failures `retries` times, with the
+/// default exponential backoff (up to a minute per wait).
+pub(super) fn sparql_client_with_retries(retries: u32) -> Result<SparqlClient, AppError> {
     SparqlClient::new(SparqlEndpoint::wikidata_main(), crate::state::USER_AGENT)
-        .map(|client| client.with_retries(3).with_max_response_bytes(MAX_RESPONSE_BYTES))
+        .map(|client| client.with_retries(retries).with_max_response_bytes(MAX_RESPONSE_BYTES))
         .map_err(|e| AppError::Upstream(anyhow::Error::new(e)))
 }
 

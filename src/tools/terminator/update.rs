@@ -4,7 +4,7 @@
 //! the term-store and SPARQL lookups.
 
 use super::builder;
-use super::query::sparql_client;
+use super::query::sparql_client_with_retries;
 use crate::state::AppState;
 use crate::wiki::Wiki;
 use anyhow::{Context, Result};
@@ -21,6 +21,9 @@ const PER_LANG: usize = 3_000;
 const SCAN_BATCH: u64 = 5_000;
 const ENRICH_BATCH: usize = 500;
 const INSERT_BATCH: usize = 1_000;
+/// The scan takes half an hour and the job runs once a day, so ride out a
+/// WDQS outage of a few minutes (about 3 minutes of backoff) before failing.
+const SPARQL_RETRIES: u32 = 8;
 
 /// Languages people use the tool for. The table scales linearly.
 const LANGUAGES: &[&str] = &[
@@ -177,7 +180,7 @@ async fn enrich(state: &AppState, pool: &[PoolItem]) -> Result<HashMap<u32, Item
     let site_ids: Vec<String> = site_to_language.keys().cloned().collect();
     let site_placeholders = crate::replicas::placeholders(site_ids.len());
     let language_placeholders = crate::replicas::placeholders(LANGUAGES.len());
-    let sparql = sparql_client().context("creating the WDQS client")?;
+    let sparql = sparql_client_with_retries(SPARQL_RETRIES).context("creating the WDQS client")?;
 
     for chunk in pool.chunks(ENRICH_BATCH) {
         let ids: Vec<u32> = chunk.iter().map(|item| item.q).collect();
