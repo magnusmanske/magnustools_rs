@@ -518,25 +518,12 @@ fn find_duplicate(text: &str) -> Option<String> {
             let target = target.strip_prefix("1=").unwrap_or(target);
             let target = target.trim_matches(['[', ']']);
             if !target.is_empty() {
-                return Some(normalize_file(target));
+                return Some(crate::mediawiki::file_title(target));
             }
         }
         rest = &after[end + 2..];
     }
     None
-}
-
-fn normalize_file(input: &str) -> String {
-    let input = input.trim();
-    let input = match input.split_once(':') {
-        Some((namespace, rest))
-            if namespace.eq_ignore_ascii_case("file") || namespace.eq_ignore_ascii_case("image") =>
-        {
-            rest
-        }
-        _ => input,
-    };
-    ucfirst(&input.trim().replace(' ', "_")).into_owned()
 }
 
 fn next_url(request: &Request, paging: &Paging) -> String {
@@ -600,11 +587,11 @@ mod tests {
 
     #[test]
     fn file_names_are_normalized() {
-        assert_eq!(normalize_file(" File:some file.jpg "), "Some_file.jpg");
-        assert_eq!(normalize_file("image:some_file.jpg"), "Some_file.jpg");
-        assert_eq!(normalize_file("Template:some file.jpg"), "Template:some_file.jpg");
-        assert_eq!(normalize_file("a.MP3"), "A.MP3", "only the first letter changes case");
-        assert_eq!(normalize_file(""), "");
+        assert_eq!(crate::mediawiki::file_title(" File:some file.jpg "), "Some_file.jpg");
+        assert_eq!(crate::mediawiki::file_title("image:some_file.jpg"), "Some_file.jpg");
+        assert_eq!(crate::mediawiki::file_title("Template:some file.jpg"), "Template:some_file.jpg");
+        assert_eq!(crate::mediawiki::file_title("a.MP3"), "A.MP3", "only the first letter changes case");
+        assert_eq!(crate::mediawiki::file_title(""), "");
     }
 
     #[test]

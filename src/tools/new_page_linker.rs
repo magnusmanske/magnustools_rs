@@ -14,6 +14,9 @@ use tokio::task::JoinSet;
 const DEFAULT_NUMBER: usize = 10;
 const MAX_NUMBER: usize = 100;
 const MAX_LINKS: usize = 500;
+/// Up to `MAX_NUMBER` pages at once, each with two API calls; keep the wiki's
+/// API from being hammered.
+const CONCURRENT: usize = 8;
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -71,10 +74,15 @@ pub async fn handler(
     };
     let titles = new_pages(&state, &wiki, number).await?;
     let mut tasks = JoinSet::new();
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(CONCURRENT));
     for (index, title) in titles.into_iter().enumerate() {
         let state = state.clone();
         let wiki = wiki.clone();
+        let semaphore = semaphore.clone();
         tasks.spawn(async move {
+            let Ok(_permit) = semaphore.acquire_owned().await else {
+                return (index, title, Vec::new(), Vec::new());
+            };
             let backlinks = backlinks(&state, &wiki, &title).await.unwrap_or_default();
             let search = search(&state, &wiki, &title).await.unwrap_or_default();
             (index, title, backlinks, search)

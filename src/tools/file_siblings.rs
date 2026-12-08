@@ -4,7 +4,7 @@
 use crate::replicas::{display_title, select_in};
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
-use crate::wiki::{Wiki, default_commons_language, percent_encode, ucfirst, wiki_urlencode};
+use crate::wiki::{Wiki, default_commons_language, percent_encode, wiki_urlencode};
 use askama::Template;
 use axum::extract::State;
 use axum::http::header;
@@ -436,16 +436,7 @@ fn empty_thumb_html() -> String {
 
 /// `File:Some file.jpg` -> `Some_file.jpg`.
 fn file_title(input: &str) -> String {
-    let input = input.trim();
-    let input = match input.split_once(':') {
-        Some((namespace, rest))
-            if namespace.eq_ignore_ascii_case("file") || namespace.eq_ignore_ascii_case("image") =>
-        {
-            rest
-        }
-        _ => input,
-    };
-    ucfirst(&input.trim().replace(' ', "_")).into_owned()
+    crate::mediawiki::file_title(input)
 }
 
 fn is_ignored_category(category: &str, ignored: &[String]) -> bool {

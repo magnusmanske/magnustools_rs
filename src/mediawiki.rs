@@ -56,6 +56,21 @@ pub fn mw_timestamp(iso: &str) -> String {
     }
 }
 
+/// A file name in database form: without a `File:`/`Image:` prefix, spaces as
+/// underscores, and the first letter in upper case.
+pub fn file_title(input: &str) -> String {
+    let input = input.trim();
+    let input = match input.split_once(':') {
+        Some((namespace, rest))
+            if namespace.eq_ignore_ascii_case("file") || namespace.eq_ignore_ascii_case("image") =>
+        {
+            rest
+        }
+        _ => input,
+    };
+    crate::wiki::ucfirst(&input.trim().replace(' ', "_")).into_owned()
+}
+
 /// The key that matches an API title to a requested one: spaces for
 /// underscores, and the first letter in upper case.
 pub(crate) fn title_key(title: &str) -> String {
