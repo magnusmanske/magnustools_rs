@@ -35,7 +35,7 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 - `random_out_of_sight.rs:93-100`: `ORDER BY RAND()` over the full set on every request.
 
 ### Sequential I/O that should be concurrent (bounded)
-- `forest4trees.rs:90-108` (up to 60 wikis, can hit the 300 s timeout), `multidesc.rs:189-207` (up to 100 calls), `deep_out_of_sight.rs:240-248` (up to 100 calls), `wiki2playlist` imageinfo batches.
+- `multidesc.rs:189-207` (a language-link chain, up to 100 calls), `wiki2playlist` imageinfo batches.
 - `missingtopics.rs:318-322, 489-497`: `template_links_of` ignores `QUERY_BUDGET`.
 - `wiki_todo.rs` random mode: up to about 70 upstream calls per request. Draw all random titles in one call, and lower `MAX_LINKS`.
 
@@ -53,8 +53,8 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 - `cas.rs` and `isin.rs`: the same "cached `page_html` per host, then fill placeholders" logic.
 - `deep_insight.rs:152-170` and `deep_out_of_sight.rs:318-340`: near-identical `rss()` builders and diff formatting. Move them into `sighting`.
 - `isbn2wiki.rs:226-290`: three citation builders that differ only in field names. Use a table per `Format`.
-- Buggregator: the "upsert url_issue and user_issue with CREATOR precedence" block is copied 4 times (`update/mod.rs:190-210`, `wiki.rs:201-221`, `forge.rs:285-301`, `phabricator.rs:195-211`), and the copies have already drifted. The "maintainer had the last word" check appears in both `wiki.rs:253` and `tidy.rs:65`. `"Magnus Manske"` is hard-coded in `api.rs:19` and `toolinfo.rs:99` instead of using `MAINTAINER`.
-- Small copies: `text_or` and `category_title` (`not_in_the_other_language` / `usualsuspects`); the sort "by count descending, then title" written 8 times; hand-rolled ucfirst (`oauth_uploader`, and `wiki2playlist::display_title`, which also shadows `replicas::display_title`); whitespace collapsing (`makeref`, `multidesc`, while `map2wp::collapse_whitespace` exists); query strings built by hand with `percent_encode` in `newpages`, `shortpages` and `no_information`.
+- Buggregator: the "upsert url_issue and user_issue with CREATOR precedence" block is copied 4 times (`update/mod.rs:190-210`, `wiki.rs:201-221`, `forge.rs:285-301`, `phabricator.rs:195-211`), and the copies have already drifted. The "maintainer had the last word" check appears in both `wiki.rs:253` and `tidy.rs:65`.
+- Small copies: `text_or` and `category_title` (`not_in_the_other_language` / `usualsuspects`); the sort "by count descending, then title" written 8 times; `wiki2playlist::display_title` shadows `replicas::display_title`; whitespace collapsing (`makeref`, `multidesc`, while `map2wp::collapse_whitespace` exists); query strings built by hand with `percent_encode` in `newpages`, `shortpages` and `no_information`.
 
 ### Types ("parse, don't validate")
 - `config.rs:30`: `public_url: String` is concatenated into URLs, so a trailing slash or a typo only shows up at runtime. Deserialize it as `url::Url`, or check it at load time.
