@@ -34,28 +34,17 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 ## P3 — Performance
 
 ### Algorithmic / N+1
-- `deep_out_of_sight.rs:250-261`: for each category, all hits are scanned (up to 50k × 10k comparisons). Fix: group the hits in a `HashMap` while building them.
-- `herding_sheep.rs:114-117`: `per_user` is a linear search for every edit. Use a `HashMap`.
 - `file_siblings.rs:238-244`: 2 queries per category, up to 200 categories, so up to 400 round trips. Fix: batch with `UNION ALL`, or lower `MAX_CATEGORIES`.
 - `commonsapi.rs:95-101, 193-251`: 1 `imageinfo` request + 1 `wbgetentities` request per image (up to 50 each). Both APIs accept 50 titles or ids per call.
 - `terminator/mod.rs:692-728` (`entity_info`): up to 20 sequential `wbgetentities` calls, and the warning drops the error.
 - `terminator/query.rs:108, 115`: `SHOW TABLES LIKE` and a probe `SELECT 1` before every query. Fix: run the query, and map MySQL error 1146 to the note.
 - `buggregator/update/mod.rs:360-410` (`ToolMatcher::find`): one regex per tool for each text. Fix: a single `RegexSet` or Aho-Corasick pass.
-- `buggregator/usage.rs:116-122`: `last_used` groups by the joined `lt.name`, which prevents an index loose scan. Fix: group by `logging_tool_id` instead.
-- `buggregator/update/webstatus.rs:78-80`: one `UPDATE` per tool. Use a single `WHERE id IN (…)`.
-- `wp_data_url.rs:62-64`: `html.replace` once per image on a string that can approach 30 MB. Fix: one `replace_all` with a lookup map.
 
 ### Repeated work that should be cached or skipped
 - `terminator/mod.rs:299, 386-394`: every page render makes an OAuth `userinfo` call. Fix: store the username in the private cookie at login.
 - `terminator/query.rs:141-156`: with `present` set, each request (game mode and every Next/Prev page included) loads 5,000 rows and runs 5 WDQS queries, with retries and backoff of up to minutes. Fix: sample before the check in game mode, cache per parameter set, and use fewer retries for interactive requests.
 - `wiki_todo.rs:140, 190-195`: the Meta config is fetched and parsed, and its regex compiled, on every request. Cache it per language (`TimedMap`), as spacer and commonsapi do.
 - `makeref.rs:284-302` / `templator.rs:175-191`: same problem. A shared cached `meta_config(prefix, lang)` fixes both, and removes the duplication.
-- `dnb_ratios.rs:56-72`, `dnb_wikisource.rs:63-65`: expensive, parameterless pages that aren't cached. `dnb_link_finder` already caches with `TimedCache`; do the same here, and cap `dnb_wikisource`'s groups (211-212).
-- `most_wanted.rs:131, 264-293`: every view reads the entire `.links.red` file just to count it. Cache `(mtime, total)`, or have the job write the count.
-- `oauth_uploader.rs:126`: `user.check()` runs again after the action already called it.
-- `buggregator/update/wiki.rs:105-108, 179-224`: every section of every talk page is rewritten hourly, even when nothing changed. Skip it when the stored wikitext is unchanged.
-- `buggregator/update/phabricator.rs:53-54`: every stored task, closed ones included, is refetched every 3 hours, and that grows without limit. Fix: refetch open tasks plus the ones in the recent feed.
-- `buggregator/dashboard/ingest.rs:68, 217-237`: `infer_ends` runs on every push, although the hourly maintenance already does this.
 - `random_out_of_sight.rs:93-100`: `ORDER BY RAND()` over the full set on every request.
 - `public/buggregator/*.js`: every API call hits `./api.php` and pays a 308 redirect. Call `./api/` directly; keep the OAuth callback on `api.php`.
 
@@ -94,6 +83,4 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 ### Minor
 - `terminator/update.rs:268-274`: builds throwaway `Item`s with empty sets just to call `insert_batch`.
 - `terminator/query.rs:295, 322`: clones the cached `Vec`s (about 500 language pairs) on every call. Return the `Arc`.
-- `jobs/monitor.rs:55`: builds its own `reqwest::Client` instead of `state.http`.
-- `multidesc.rs:22-24`: `LazyLock<Option<Regex>>` instead of the crate's `regex()` helper.
 - `buggregator/dedupe.rs:221-263`: collapsing duplicates throws away the duplicate's manually set tool and priority. This is a one-off tool that has already been run, so it only matters if it is run again.
