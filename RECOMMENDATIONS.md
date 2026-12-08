@@ -30,12 +30,11 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 - `buggregator/update/mod.rs:360-410` (`ToolMatcher::find`): one regex per tool for each text. Fix: a single `RegexSet` or Aho-Corasick pass.
 
 ### Repeated work that should be cached or skipped
-- `terminator/mod.rs:299, 386-394`: every page render makes an OAuth `userinfo` call. Fix: store the username in the private cookie at login.
-- `terminator/query.rs:141-156`: with `present` set, each request (game mode and every Next/Prev page included) loads 5,000 rows and runs 5 WDQS queries, with retries and backoff of up to minutes. Fix: sample before the check in game mode, cache per parameter set, and use fewer retries for interactive requests.
+- `terminator/query.rs:141-156`: with `present` set, non-game requests (and every Next/Prev page) still load 5,000 rows and run 5 WDQS queries. Fix: cache per parameter set.
 - `random_out_of_sight.rs:93-100`: `ORDER BY RAND()` over the full set on every request.
 
 ### Sequential I/O that should be concurrent (bounded)
-- `multidesc.rs:189-207` (a language-link chain, up to 100 calls), `wiki2playlist` imageinfo batches.
+- `multidesc.rs:189-207` (a language-link chain, up to 100 calls).
 - `missingtopics.rs:318-322, 489-497`: `template_links_of` ignores `QUERY_BUDGET`.
 - `wiki_todo.rs` random mode: up to about 70 upstream calls per request. Draw all random titles in one call, and lower `MAX_LINKS`.
 
