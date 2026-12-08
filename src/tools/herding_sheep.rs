@@ -81,7 +81,11 @@ async fn results(state: &AppState, request: &Request, limit: u64) -> Result<Resu
     let category = request.category.trim();
     let mut users: Vec<String> = match category.is_empty() {
         false => {
-            let pages = state.replicas.pages_in_tree(&wiki, category, CATEGORY_DEPTH, NS_USER).await?;
+            // One more than kept, so a truncated tree is not mistaken for a whole one.
+            let pages = state
+                .replicas
+                .some_pages_in_tree(&wiki, category, CATEGORY_DEPTH, NS_USER, Some(MAX_USERS + 1))
+                .await?;
             // User pages and their subpages
             pages.iter().map(|p| p.split('/').next().unwrap_or(p).to_string()).collect()
         }

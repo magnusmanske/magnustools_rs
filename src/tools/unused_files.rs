@@ -19,6 +19,8 @@ const MAX_DEPTH: u32 = 20;
 const THUMB_SIZE: u32 = 200;
 /// Shown on the page; the count covers all.
 const MAX_SHOWN: usize = 2000;
+/// Files examined; a larger tree would only time out the request.
+const MAX_FILES: usize = 50_000;
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -75,8 +77,9 @@ async fn results(state: &AppState, category: &str, depth: u32, projects: &str) -
         return Err(AppError::BadRequest(format!("“{bad}” is not a wiki database name like enwiki or dewikisource.")));
     }
     let commons = Wiki::commons();
-    let files = state.replicas.pages_in_tree(&commons, category, depth, NS_FILE).await?;
-    let total = files.len();
+    let files = state.replicas.some_pages_in_tree(&commons, category, depth, NS_FILE, Some(MAX_FILES + 1)).await?;
+    let total = files.len().min(MAX_FILES);
+    let files: Vec<String> = files.into_iter().take(MAX_FILES).collect();
 
     // The link tables are on another server than the file tables, so this cannot be a join.
     let mut links = state.replicas.conn(&commons, &["globalimagelinks"]).await?;

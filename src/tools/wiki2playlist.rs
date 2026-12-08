@@ -67,7 +67,9 @@ pub async fn handler(
         (files, category.replace(' ', "_"))
     } else {
         let text = mediawiki::page_wikitext(&state.http, &wiki, page).await?.unwrap_or_default();
-        (listed_files(&text), "playlist".to_string())
+        let mut files = listed_files(&text);
+        files.truncate(MAX_FILES);
+        (files, "playlist".to_string())
     };
     let info = media_info(&state.http, &wiki, &files).await?;
     let entries: Vec<Entry> = files

@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tar::{EntryType, Header};
 use tokio::io::{AsyncWriteExt, DuplexStream};
@@ -32,7 +32,10 @@ const DEFAULT_LIMIT: usize = 1000;
 const MAX_LIMIT: usize = 5000;
 /// Stop before streaming an archive larger than this; Toolforge should not
 /// relay arbitrarily large downloads.
-const MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+const MAX_BYTES: u64 = 1024 * 1024 * 1024;
+/// Only one archive at a time; concurrent multi-gigabyte relays would exhaust
+/// the service's bandwidth.
+static ARCHIVES: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(1)));
 /// How often to retry a throttled or failed file request.
 const MAX_ATTEMPTS: u32 = 4;
 /// How far the downloader may run ahead of the client.
@@ -132,6 +135,10 @@ async fn tar_response(state: &AppState, page: &mut Page<'_>, category: &str) -> 
     }
 
     let name = tar_name(category);
+    let Ok(permit) = ARCHIVES.clone().try_acquire_owned() else {
+        page.error = Some("An archive is already being prepared. Try again in a moment.".to_string());
+        return Ok(render(&*page)?.into_response());
+    };
     let (reader, writer) = tokio::io::duplex(BUFFER);
     let mut note =
         format!("# Files not included\n# Category: {}\n# Depth: {}\n", category.replace(['\r', '\n'], " "), page.depth);
@@ -141,6 +148,8 @@ async fn tar_response(state: &AppState, page: &mut Page<'_>, category: &str) -> 
     let plan = Plan { files, note, truncated };
     let http = state.http.clone();
     tokio::spawn(async move {
+        // Hold the permit for as long as the relay runs.
+        let _permit = permit;
         if let Err(e) = write_tar(writer, http, plan).await {
             tracing::warn!("can_i_haz_files: {e:#}");
         }

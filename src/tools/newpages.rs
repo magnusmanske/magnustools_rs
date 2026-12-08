@@ -15,6 +15,8 @@ use wikimisc::mysql_async::prelude::Queryable;
 
 const DEFAULT_LIMIT: u64 = 100;
 const MAX_LIMIT: u64 = 500;
+/// A larger offset than this would only scan the replica.
+const MAX_OFFSET: u64 = 1_000_000;
 
 /// Timestamp, user, comment, title, namespace, bytes.
 type PageRow = (String, String, Option<String>, String, i64, Option<u32>);
@@ -71,7 +73,7 @@ pub async fn handler(
 ) -> Result<Html<String>, AppError> {
     let limit =
         request.limit.as_deref().and_then(|l| l.trim().parse().ok()).unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let offset = request.offset.as_deref().and_then(|o| o.trim().parse().ok()).unwrap_or(0);
+    let offset = request.offset.as_deref().and_then(|o| o.trim().parse().ok()).unwrap_or(0).min(MAX_OFFSET);
     let invert = request.invert.as_deref().is_some_and(|v| !v.is_empty() && v != "0");
     let mut page = Page { title: "New pages [Erwin85]", request: &request, limit, invert, results: None, error: None };
     let (t1, t2) = match (timestamp(&request.t1, "From"), timestamp(&request.t2, "until")) {

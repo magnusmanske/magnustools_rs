@@ -240,7 +240,7 @@ async fn bad_old_ones(
     min_days: u32,
     old_only: bool,
 ) -> Result<OldOnes, AppError> {
-    let mut files = state.replicas.pages_in_tree(wiki, category, 2, NS_FILE).await?;
+    let mut files = state.replicas.some_pages_in_tree(wiki, category, 2, NS_FILE, Some(MAX_OLD_FILES + 1)).await?;
     let capped = files.len() > MAX_OLD_FILES;
     files.truncate(MAX_OLD_FILES);
 

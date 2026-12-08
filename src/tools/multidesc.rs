@@ -18,6 +18,8 @@ use wikimisc::mysql_async::prelude::Queryable;
 /// Languages followed; the old tool could follow a very long chain.
 const MAX_LANGUAGES: usize = 100;
 const MAX_PAGES_PER_LANGUAGE: usize = 200;
+/// Uses read for one file; widely used files (flags, logos) have millions.
+const MAX_USES: usize = 20_000;
 
 static REF: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?is)<ref\b[^>]*>.*?</ref>|<ref\b[^>]*/>").ok());
 static FRENCH_DATE: LazyLock<Option<Regex>> =
@@ -110,8 +112,8 @@ async fn image_output(state: &AppState, image: &str, onlynew: bool) -> Result<St
     let rows: Vec<(String, String)> = conn
         .exec(
             "SELECT gil_wiki, gil_page_title FROM globalimagelinks
-             WHERE gil_to=? AND gil_page_namespace_id=0 ORDER BY gil_wiki, gil_page_title",
-            (image.as_str(),),
+             WHERE gil_to=? AND gil_page_namespace_id=0 ORDER BY gil_wiki, gil_page_title LIMIT ?",
+            (image.as_str(), MAX_USES as u64),
         )
         .await
         .map_err(anyhow::Error::from)?;

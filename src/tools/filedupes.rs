@@ -21,6 +21,8 @@ use wikimisc::mysql_async::prelude::Queryable;
 const MAX_CATEGORIES: usize = 20;
 const MAX_LIMIT: usize = 100;
 const DEFAULT_LIMIT: usize = 25;
+/// Uploads examined in user mode; bot accounts can have hundreds of thousands.
+const MAX_USER_IMAGES: usize = 20_000;
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -195,11 +197,14 @@ pub async fn handler(
     };
     let categories = request.categories();
     if !request.username.trim().is_empty() {
-        let (rows, found) = user_mode(&state, &wiki, &request, request.identicals_only, request.showdesc).await?;
+        let (rows, found, truncated) =
+            user_mode(&state, &wiki, &request, request.identicals_only, request.showdesc).await?;
         page.user_rows = rows;
         page.user_found = found;
-        if page.user_rows.is_empty() {
-            page.message = Some("No duplicates found.".to_string());
+        match (truncated, page.user_rows.is_empty()) {
+            (true, _) => page.message = Some(format!("Only the first {MAX_USER_IMAGES} uploads were checked.")),
+            (false, true) => page.message = Some("No duplicates found.".to_string()),
+            _ => {}
         }
     } else if !categories.is_empty() {
         page.categories = category_mode(&state, &wiki, &categories, &paging).await?;
@@ -216,16 +221,18 @@ async fn user_mode(
     request: &Request,
     identicals_only: bool,
     show_description: bool,
-) -> Result<(Vec<UserRow>, bool), AppError> {
+) -> Result<(Vec<UserRow>, bool, bool), AppError> {
     let mut conn = state.replicas.conn(wiki, &["image", "actor"]).await?;
-    let rows: Vec<(String, u64, u32, u32, Option<u32>)> = conn
+    let mut rows: Vec<(String, u64, u32, u32, Option<u32>)> = conn
         .exec(
             "SELECT img_name, img_size, img_width, img_height, img_bits FROM image
-             WHERE img_actor IN (SELECT actor_id FROM actor WHERE actor_name=?) ORDER BY img_name",
-            (request.username.trim(),),
+             WHERE img_actor IN (SELECT actor_id FROM actor WHERE actor_name=?) ORDER BY img_name LIMIT ?",
+            (request.username.trim(), (MAX_USER_IMAGES + 1) as u64),
         )
         .await
         .map_err(anyhow::Error::from)?;
+    let truncated = rows.len() > MAX_USER_IMAGES;
+    rows.truncate(MAX_USER_IMAGES);
     drop(conn);
     let infos: Vec<ImageInfo> = rows
         .into_iter()
@@ -270,7 +277,7 @@ async fn user_mode(
         };
         result.push(UserRow { card, duplicate, others });
     }
-    Ok((result, found))
+    Ok((result, found, truncated))
 }
 
 async fn category_mode(

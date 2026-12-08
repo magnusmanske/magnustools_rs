@@ -98,10 +98,13 @@ async fn find_links(
     let mut params = DOMAINS.iter().map(|domain| DbValue::from(*domain)).collect::<Vec<_>>();
     let ids_regex = ids.keys().map(|id| regex::escape(id)).collect::<Vec<_>>().join("|");
     params.push(DbValue::from(format!("id=({ids_regex})")));
-    let sql = "SELECT p.page_title, e.el_to_domain_index, e.el_to_path
+    let sql = format!(
+        "SELECT p.page_title, e.el_to_domain_index, e.el_to_path
          FROM externallinks e JOIN page p ON e.el_from=p.page_id
          WHERE p.page_namespace=0 AND e.el_to_domain_index IN (?,?,?,?)
-           AND e.el_to_path REGEXP ?";
+           AND e.el_to_path REGEXP ? LIMIT {}",
+        MAX_LINKS + 1
+    );
     let rows: Vec<(String, String, Vec<u8>)> =
         conn.exec(sql, DbParams::Positional(params)).await.map_err(anyhow::Error::from)?;
     let mut seen = HashSet::new();
