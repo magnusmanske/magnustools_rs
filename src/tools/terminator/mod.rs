@@ -106,9 +106,9 @@ impl Mode {
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct Request {
-    action: Option<String>,
+/// The search parameters, from the form or the API.
+#[derive(Debug, Default, Deserialize)]
+pub struct SearchRequest {
     #[serde(default)]
     r#type: String,
     #[serde(default)]
@@ -128,7 +128,28 @@ pub struct Request {
     max_results: Option<String>,
     offset: Option<String>,
     mode: Option<String>,
-    /// The one-item editor: the item, term type, language and new value.
+}
+
+/// The page's OAuth control fields, on top of the search parameters.
+#[derive(Debug, Deserialize)]
+pub struct PageRequest {
+    action: Option<String>,
+    oauth_verifier: Option<String>,
+    #[serde(flatten)]
+    search: SearchRequest,
+}
+
+/// The JSON API's action, on top of the search parameters.
+#[derive(Debug, Deserialize)]
+pub struct ApiRequest {
+    action: Option<String>,
+    #[serde(flatten)]
+    search: SearchRequest,
+}
+
+/// The one-item editor: the item, term type, language and new value.
+#[derive(Debug, Deserialize)]
+pub struct EditRequest {
     #[serde(default)]
     item: String,
     #[serde(default)]
@@ -137,10 +158,9 @@ pub struct Request {
     language: String,
     #[serde(default)]
     value: String,
-    oauth_verifier: Option<String>,
 }
 
-impl Request {
+impl SearchRequest {
     fn max_results(&self) -> usize {
         self.max_results
             .as_deref()
@@ -276,7 +296,7 @@ struct EditField {
 #[template(path = "tools/wikidata_terminator.html")]
 struct Page<'a> {
     title: &'static str,
-    request: &'a Request,
+    request: &'a SearchRequest,
     search_type: &'static str,
     present_type: &'static str,
     sort: &'static str,
@@ -295,13 +315,13 @@ struct Page<'a> {
 pub async fn handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Params(request): Params<Request>,
+    Params(PageRequest { action, oauth_verifier, search }): Params<PageRequest>,
 ) -> Result<Response, AppError> {
     let jar = state.cookies(&headers);
-    match request.action.as_deref().unwrap_or_default() {
+    match action.as_deref().unwrap_or_default() {
         "authorize" => return authorize(&state, jar).await,
         "logout" => return Ok((SESSION.without_tokens(jar), Redirect::to(SESSION.path)).into_response()),
-        "login_verify" => return login_verify(&state, jar, &request).await,
+        "login_verify" => return login_verify(&state, jar, oauth_verifier.as_deref()).await,
         _ => {}
     }
     let user = logged_in_user(&state, &jar).await;
@@ -310,17 +330,17 @@ pub async fn handler(
         (None, Some(token), Some(oauth)) => Some(oauth.authorize_url(&token.key)),
         _ => None,
     };
-    let missing_languages = request.missing_languages();
+    let missing_languages = search.missing_languages();
     let mut page = Page {
         title: "Wikidata Terminator",
-        request: &request,
-        search_type: request.search_type().as_str(),
-        present_type: request.present_type().as_str(),
-        sort: request.sort().as_str(),
-        mode: request.mode().as_str(),
-        result_choices: [50, 100, 250, 500].map(|n| (n, n == request.max_results())).to_vec(),
-        missing_languages: request.languages.clone(),
-        present_languages: request.present.clone(),
+        request: &search,
+        search_type: search.search_type().as_str(),
+        present_type: search.present_type().as_str(),
+        sort: search.sort().as_str(),
+        mode: search.mode().as_str(),
+        result_choices: [50, 100, 250, 500].map(|n| (n, n == search.max_results())).to_vec(),
+        missing_languages: search.languages.clone(),
+        present_languages: search.present.clone(),
         user,
         login_configured: state.uploader_oauth.is_some(),
         authorize_url,
@@ -331,12 +351,12 @@ pub async fn handler(
     if missing_languages.is_empty() {
         return Ok((jar, render(&page)?.into_response()).into_response());
     }
-    let params = request.params();
+    let params = search.params();
     match query::run(&state, &params).await {
-        Ok(search) => {
-            let mut rows = display_rows(&state, &search.results, &params).await;
+        Ok(result) => {
+            let mut rows = display_rows(&state, &result.results, &params).await;
             if params.mode == Mode::Game
-                && let (Some(row), Some(candidate)) = (rows.first_mut(), search.results.first())
+                && let (Some(row), Some(candidate)) = (rows.first_mut(), result.results.first())
             {
                 row.detail = item_detail(&state.http, candidate.q, &params).await;
             }
@@ -346,14 +366,14 @@ pub async fn handler(
             {
                 page.edit_fields = build_edit_fields(&params, detail);
             }
-            let more = params.mode != Mode::Game && search.results.len() >= params.max_results;
+            let more = params.mode != Mode::Game && result.results.len() >= params.max_results;
             page.search = Some(DisplaySearch {
                 rows,
-                note: search.note,
-                tier: search.tier,
-                next_url: more.then(|| page_url(&request, search.offset)),
+                note: result.note,
+                tier: result.tier,
+                next_url: more.then(|| page_url(&search, result.offset)),
                 prev_url: (params.offset > 0)
-                    .then(|| page_url(&request, params.offset.saturating_sub(params.max_results))),
+                    .then(|| page_url(&search, params.offset.saturating_sub(params.max_results))),
             });
         }
         Err(e) => page.error = Some(public_error(&e)),
@@ -372,11 +392,11 @@ async fn authorize(state: &AppState, jar: PrivateCookieJar) -> Result<Response, 
     Ok((SESSION.with_request_token(jar, &request_token), Redirect::to(&verify)).into_response())
 }
 
-async fn login_verify(state: &AppState, jar: PrivateCookieJar, request: &Request) -> Result<Response, AppError> {
+async fn login_verify(state: &AppState, jar: PrivateCookieJar, verifier: Option<&str>) -> Result<Response, AppError> {
     let Some(oauth) = state.uploader_oauth.as_ref() else {
         return Ok(Redirect::to(SESSION.path).into_response());
     };
-    let verifier = request.oauth_verifier.as_deref().map(str::trim).unwrap_or_default();
+    let verifier = verifier.unwrap_or_default().trim();
     let Some(request_token) = SESSION.request_token(&jar) else {
         return Ok(Redirect::to(SESSION.path).into_response());
     };
@@ -607,7 +627,7 @@ fn label_in_language(detail: &ItemDetail, language: &str) -> Option<String> {
 pub async fn save(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Params(request): Params<Request>,
+    Params(request): Params<EditRequest>,
 ) -> Json<Value> {
     if !is_same_origin(&headers) {
         return Json(json!({"status": "ERROR", "error": "Requests must come from this site"}));
@@ -636,7 +656,7 @@ struct Edit {
     value: String,
 }
 
-fn edit_from_request(request: &Request) -> Result<Edit, String> {
+fn edit_from_request(request: &EditRequest) -> Result<Edit, String> {
     let item = request
         .item
         .trim()
@@ -785,7 +805,7 @@ fn public_error(error: &AppError) -> String {
     }
 }
 
-fn page_url(request: &Request, offset: usize) -> String {
+fn page_url(request: &SearchRequest, offset: usize) -> String {
     let mut url = format!(
         "/wikidata-terminator/?type={}&present_type={}&languages={}&present={}&sort_by={}&sui={}&max_results={}&offset={}&mode={}",
         percent_encode(request.search_type().as_str()),
@@ -807,8 +827,11 @@ fn page_url(request: &Request, offset: usize) -> String {
 
 /// `api.php`: `action=languages` and `action=run_query`, as the old Vue app
 /// and any outside callers use them.
-pub async fn api(State(state): State<Arc<AppState>>, Params(request): Params<Request>) -> Json<Value> {
-    let out = match request.action.as_deref().unwrap_or_default() {
+pub async fn api(
+    State(state): State<Arc<AppState>>,
+    Params(ApiRequest { action, search }): Params<ApiRequest>,
+) -> Json<Value> {
+    let out = match action.as_deref().unwrap_or_default() {
         "languages" => match query::languages(&state).await {
             Ok(languages) => {
                 let languages: serde_json::Map<String, Value> =
@@ -818,8 +841,8 @@ pub async fn api(State(state): State<Arc<AppState>>, Params(request): Params<Req
             Err(e) => json!({"status": format!("ERROR: {}", public_error(&e))}),
         },
         "run_query" => {
-            let mut params = request.params();
-            if request.languages.trim().is_empty() {
+            let mut params = search.params();
+            if search.languages.trim().is_empty() {
                 params.missing_languages = vec!["en".to_string()];
             }
             match query::run(&state, &params).await {
@@ -867,8 +890,7 @@ mod tests {
 
     #[test]
     fn parameters_have_the_old_defaults() {
-        let request = Request {
-            action: None,
+        let request = SearchRequest {
             r#type: String::new(),
             languages: "en".into(),
             present: String::new(),
@@ -879,11 +901,6 @@ mod tests {
             max_results: Some("1000".into()),
             offset: Some("-1".into()),
             mode: Some("GAME".into()),
-            item: String::new(),
-            term: String::new(),
-            language: String::new(),
-            value: String::new(),
-            oauth_verifier: None,
         };
         assert_eq!(request.max_results(), MAX_RESULTS);
         assert_eq!(request.offset(), 0);
@@ -894,8 +911,7 @@ mod tests {
 
     #[test]
     fn present_type_can_differ_from_the_missing_type() {
-        let mut request = Request {
-            action: None,
+        let mut request = SearchRequest {
             r#type: "labels".into(),
             present: "pt".into(),
             present_type: String::new(),
@@ -906,11 +922,6 @@ mod tests {
             max_results: None,
             offset: None,
             mode: None,
-            item: String::new(),
-            term: String::new(),
-            language: String::new(),
-            value: String::new(),
-            oauth_verifier: None,
         };
         assert_eq!(request.present_type(), SearchType::Labels);
         request.present_type = "sites".into();
@@ -1013,8 +1024,7 @@ mod tests {
             score: 2,
             detail: parse_detail(&entity, &params),
         };
-        let request = Request {
-            action: None,
+        let request = SearchRequest {
             r#type: "labels".into(),
             languages: "kea".into(),
             present: "pt".into(),
@@ -1025,11 +1035,6 @@ mod tests {
             max_results: None,
             offset: None,
             mode: Some("game".into()),
-            item: String::new(),
-            term: String::new(),
-            language: String::new(),
-            value: String::new(),
-            oauth_verifier: None,
         };
         let page = Page {
             title: "Wikidata Terminator",
