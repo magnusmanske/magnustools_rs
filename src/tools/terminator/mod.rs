@@ -910,6 +910,17 @@ mod tests {
     }
 
     #[test]
+    fn search_and_control_fields_come_from_one_request() {
+        let request: PageRequest =
+            wikimisc::web::params::merge("action=logout&languages=en&present=de&sui=1", b"type=labels").unwrap();
+        assert_eq!(request.action.as_deref(), Some("logout"));
+        assert_eq!(request.search.languages, "en");
+        assert_eq!(request.search.present, "de");
+        assert!(request.search.sui);
+        assert_eq!(request.search.search_type(), SearchType::Labels);
+    }
+
+    #[test]
     fn present_type_can_differ_from_the_missing_type() {
         let mut request = SearchRequest {
             r#type: "labels".into(),
