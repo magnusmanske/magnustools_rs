@@ -33,8 +33,8 @@ pub struct Request {
     t2: String,
     #[serde(default, alias = "namespace")]
     namespaces: String,
-    #[serde(default)]
-    invert: Option<String>,
+    #[serde(default, deserialize_with = "crate::web::php_bool")]
+    invert: bool,
     limit: Option<String>,
     offset: Option<String>,
 }
@@ -74,7 +74,7 @@ pub async fn handler(
     let limit =
         request.limit.as_deref().and_then(|l| l.trim().parse().ok()).unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let offset = request.offset.as_deref().and_then(|o| o.trim().parse().ok()).unwrap_or(0).min(MAX_OFFSET);
-    let invert = request.invert.as_deref().is_some_and(|v| !v.is_empty() && v != "0");
+    let invert = request.invert;
     let mut page = Page { title: "New pages [Erwin85]", request: &request, limit, invert, results: None, error: None };
     let (t1, t2) = match (timestamp(&request.t1, "From"), timestamp(&request.t2, "until")) {
         (Ok(Some(t1)), Ok(Some(t2))) => (t1, t2),
@@ -120,7 +120,7 @@ async fn results(
     let wiki = Wiki::new(&request.lang, &request.family)?;
     let api = state.api(&wiki).await?;
     let mut conn = state.replicas.conn(&wiki, &["revision", "page", "actor", "comment"]).await?;
-    let invert = request.invert.as_deref().is_some_and(|v| !v.is_empty() && v != "0");
+    let invert = request.invert;
     let namespace_condition = match (namespace, invert) {
         (-1, _) => "",
         (_, true) => "AND p.page_namespace != ?",
@@ -180,7 +180,7 @@ fn page_url(request: &Request, namespace: i64, t1: &str, t2: &str, limit: u64, o
         ("limit", limit.as_str()),
         ("offset", offset.as_str()),
     ];
-    if request.invert.as_deref().is_some_and(|v| !v.is_empty() && v != "0") {
+    if request.invert {
         params.push(("invert", "1"));
     }
     let query: Vec<String> = params.iter().map(|(k, v)| format!("{k}={}", percent_encode(v))).collect();
@@ -207,7 +207,7 @@ mod tests {
             t1: "20240101000000".into(),
             t2: "20240102000000".into(),
             namespaces: "0".into(),
-            invert: None,
+            invert: false,
             limit: None,
             offset: None,
         };

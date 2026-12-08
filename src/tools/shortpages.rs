@@ -26,8 +26,8 @@ pub struct Request {
     family: String,
     #[serde(default, alias = "namespace")]
     namespaces: String,
-    #[serde(default)]
-    invert: Option<String>,
+    #[serde(default, deserialize_with = "crate::web::php_bool")]
+    invert: bool,
     #[serde(default)]
     filter: String,
     limit: Option<String>,
@@ -65,7 +65,7 @@ pub async fn handler(
     let limit =
         request.limit.as_deref().and_then(|l| l.trim().parse().ok()).unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let offset = request.offset.as_deref().and_then(|o| o.trim().parse().ok()).unwrap_or(0).min(MAX_OFFSET);
-    let invert = request.invert.as_deref().is_some_and(|v| !v.is_empty() && v != "0");
+    let invert = request.invert;
     let mut page =
         Page { title: "Short pages [Erwin85]", request: &request, limit, invert, results: None, error: None };
     let namespace = match request.namespaces.trim() {
@@ -83,7 +83,7 @@ pub async fn handler(
         || !request.filter.trim().is_empty()
         || request.limit.is_some()
         || request.offset.is_some()
-        || request.invert.is_some();
+        || request.invert;
     page.results = match submitted {
         true => Some(results(&state, &request, namespace, invert, limit, offset).await?),
         false => None,
@@ -170,7 +170,7 @@ mod tests {
             lang: "de".into(),
             family: "wikipedia".into(),
             namespaces: "0".into(),
-            invert: Some("1".into()),
+            invert: true,
             filter: "su".into(),
             limit: None,
             offset: None,
