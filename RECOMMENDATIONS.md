@@ -7,9 +7,7 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 
 ### Security
 - **Wiki-editable HTML rendered with `|safe`**:
-  - `templator.rs:265-273` + `templates/tools/templator.html:27`: field descriptions from Meta are parsed together and split at `TEMPLATORSPLIT`. An unclosed tag in one description bleeds into the rest of the page. Fix: parse each description on its own, and strip `<style>`.
   - `cas.rs` / `isin.rs`: the config page is a user subpage, which anyone can create on wikis where it doesn't exist yet. Its rendered HTML then appears on the toolforge origin, which enables phishing-style content. Consider extracting only the links.
-  - `wiki_todo.rs:959-981` (`push_tag`): tags are not balanced. An unclosed `<b>`/`<a>` in the Meta config affects the rest of the page, and a rejected `<a href=javascript:…>` still emits `</a>`. Fix: keep a small open-tag stack.
 - `src/tools/logger.rs:62-105`: the public, CORS-`*` endpoint creates `logging_tools` rows for any tool name, so the table can be grown without limit. Fix: accept known tools only.
 
 ### Unbounded work per public request
@@ -43,7 +41,6 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 
 ### Sequential I/O that should be concurrent (bounded)
 - `forest4trees.rs:90-108` (up to 60 wikis, can hit the 300 s timeout), `multidesc.rs:189-207` (up to 100 calls), `deep_out_of_sight.rs:240-248` (up to 100 calls), `wiki2playlist` imageinfo batches.
-- `new_page_linker.rs:73-82` has the opposite problem: up to 200 concurrent requests to one wiki.
 - `missingtopics.rs:318-322, 489-497`: `template_links_of` ignores `QUERY_BUDGET`.
 - `wiki_todo.rs` random mode: up to about 70 upstream calls per request. Draw all random titles in one call, and lower `MAX_LINKS`.
 
@@ -53,8 +50,8 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 1. **Numeric parameters**: `opt.as_deref().and_then(|s| s.trim().parse().ok()).unwrap_or(D).clamp(..)` appears about 27 times across about 21 tool files, plus local helpers (`missingtopics::number`, `random_out_of_sight::number`, `Request::number` in two files, `parse_start` / `parse_limit` / `parse_depth`, …). Fix: one `web::params::bounded(opt, default, range)` helper, or a serde `deserialize_with`. This would also fix the overflow and huge-offset issues above in one place.
 2. **Checkbox parameters**: the `php_bool` logic is rewritten by hand in `add_information`, `artniw`, `file_siblings` (`flag()`), `newpages` (3×), `shortpages` and `missingtopics`. Use `#[serde(deserialize_with = "php_bool")]` with `bool` fields.
 3. **Wiki selection**: `Wiki::new(&request.language, &request.project)` is repeated in many tools, and `wiki_and_project`, `effective_project` and `interwiki::project` normalise it differently. Fix: a `#[serde(flatten)] WikiChoice` with `.wiki()`.
-4. **File titles**: `file_siblings::file_title` and `filedupes::normalize_file` are identical, and the lists of File namespace aliases differ between `add_information`, `commonsapi`, `icommons` and `wiki2playlist`.
-5. **Bounded concurrency** is written three different ways (an `in_flight` loop in `map2wp.rs:228-258`, a `JoinSet` per chunk in `metronom.rs` and `wp_data_url.rs`, and none at all in `new_page_linker`). Add one helper (`futures::stream::buffer_unordered`, which needs the `futures` crate, or `JoinSet` + `Semaphore`) and use it for the P3 concurrency items.
+4. **File namespace aliases** differ between `add_information`, `commonsapi`, `icommons` and `wiki2playlist`.
+5. **Bounded concurrency** is written three different ways (an `in_flight` loop in `map2wp.rs:228-258`, a `JoinSet` per chunk in `metronom.rs` and `wp_data_url.rs`). Add one helper (`futures::stream::buffer_unordered`, which needs the `futures` crate, or `JoinSet` + `Semaphore`) and use it for the P3 concurrency items.
 
 ### Near-duplicate modules
 - `newpages.rs` and `shortpages.rs`: same request fields, namespace parsing, `namespace_condition` SQL and pager URL builder. Extract a shared module, as `sighting.rs` does for the sighting tools.
