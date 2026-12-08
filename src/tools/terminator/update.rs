@@ -3,6 +3,7 @@
 //! subqueries per row; this one keeps that index-friendly scan and batches
 //! the term-store and SPARQL lookups.
 
+use super::SearchType;
 use super::builder;
 use super::query::sparql_client_with_retries;
 use crate::state::AppState;
@@ -37,8 +38,6 @@ const MAIN_P31: &[u32] = &[
     5, 4167410, 4167836, 4663903, 6964088, 11266439, 11753321, 13406463, 13442814, 14204246, 15184295, 15647814,
     17362920, 19842659, 19887878, 20010800, 20769160, 23838648, 23894233, 24046192, 30432511, 35250433, 36330215,
 ];
-
-const TYPES: &[&str] = &["labels", "descriptions", "sites"];
 
 const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS `main_p31` (
@@ -91,11 +90,11 @@ impl Item {
         Self { item, p31: 0, labels: HashSet::new(), descriptions: HashSet::new(), sites: HashSet::new() }
     }
 
-    fn has(&self, search_type: &str, language: &str) -> bool {
+    fn has(&self, search_type: SearchType, language: &str) -> bool {
         match search_type {
-            "labels" => self.labels.contains(language),
-            "descriptions" => self.descriptions.contains(language),
-            _ => self.sites.contains(language),
+            SearchType::Labels => self.labels.contains(language),
+            SearchType::Descriptions => self.descriptions.contains(language),
+            SearchType::Sites => self.sites.contains(language),
         }
     }
 }
@@ -270,7 +269,7 @@ async fn write_locked(conn: &mut Conn, items: HashMap<u32, Item>) -> Result<()> 
     conn.query_drop("CREATE TABLE top_candidates_build LIKE top_candidates").await?;
 
     let mut rng = rand::rng();
-    for search_type in TYPES {
+    for search_type in [SearchType::Labels, SearchType::Descriptions, SearchType::Sites] {
         for language in LANGUAGES {
             let mut batch: Vec<(PoolItem, u32)> = Vec::with_capacity(INSERT_BATCH);
             let mut rows = 0usize;
@@ -291,7 +290,7 @@ async fn write_locked(conn: &mut Conn, items: HashMap<u32, Item>) -> Result<()> 
             if !batch.is_empty() {
                 insert_batch(conn, search_type, language, &batch, &mut rng).await?;
             }
-            tracing::info!("{search_type}/{language}: {rows} rows");
+            tracing::info!("{}/{language}: {rows} rows", search_type.as_str());
         }
     }
 
@@ -309,7 +308,7 @@ async fn write_locked(conn: &mut Conn, items: HashMap<u32, Item>) -> Result<()> 
 
 async fn insert_batch(
     conn: &mut Conn,
-    search_type: &str,
+    search_type: SearchType,
     language: &str,
     batch: &[(PoolItem, u32)],
     rng: &mut impl rand::Rng,
@@ -324,7 +323,7 @@ async fn insert_batch(
     );
     let mut values = Vec::with_capacity(batch.len() * 9);
     for (item, p31) in batch {
-        values.push(DbValue::from(search_type));
+        values.push(DbValue::from(search_type.as_str()));
         values.push(DbValue::from(language));
         values.push(DbValue::from(item.q));
         values.push(DbValue::from(item.score as i32));
@@ -368,8 +367,8 @@ mod tests {
             descriptions: HashSet::new(),
             sites: HashSet::new(),
         };
-        assert!(item.has("labels", "en"));
-        assert!(!item.has("labels", "de"));
-        assert!(!item.has("descriptions", "en"));
+        assert!(item.has(SearchType::Labels, "en"));
+        assert!(!item.has(SearchType::Labels, "de"));
+        assert!(!item.has(SearchType::Descriptions, "en"));
     }
 }
