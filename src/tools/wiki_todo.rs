@@ -305,35 +305,38 @@ async fn analyze(
     }
 
     let is_disambig = category_matches(config, &categories);
-    let mut notes = vec![];
-    let mut found = vec![];
-    if is_disambig {
-        check_disambiguation(config, wiki, &title, &templates, &backlinks, &mut notes, &mut found);
-    }
-    if found.is_empty() {
-        check_biography(config, language, &categories, &templates, &images, &title, &mut notes, &mut found);
-    }
-    if found.is_empty() {
-        check_place(config, &categories, &templates, &images, &title, &mut notes, &mut found);
-    }
-    if found.is_empty() {
-        check_species(config, &templates, &images, &title, &mut notes, &mut found);
-    }
-    check_common(
+    let article = Article {
         config,
         wiki,
-        &title,
-        &categories,
-        &backlinks,
-        &links,
-        &existing,
+        language,
+        title: &title,
+        images: &images,
+        templates: &templates,
+        categories: &categories,
+        backlinks: &backlinks,
+        links: &links,
+        existing: &existing,
         external_links,
         language_links,
         length,
         is_disambig,
-        &mut found,
-    );
-    check_wiktionary(state, config, language, &title, &templates, is_disambig, &mut found).await;
+    };
+    let mut notes = vec![];
+    let mut found = vec![];
+    if is_disambig {
+        check_disambiguation(&article, &mut notes, &mut found);
+    }
+    if found.is_empty() {
+        check_biography(&article, &mut notes, &mut found);
+    }
+    if found.is_empty() {
+        check_place(&article, &mut notes, &mut found);
+    }
+    if found.is_empty() {
+        check_species(&article, &mut notes, &mut found);
+    }
+    check_common(&article, &mut found);
+    check_wiktionary(state, &article, &mut found).await;
 
     Ok(Some(Analysis { title, view_url, edit_url, items, notes, found, skipped: None }))
 }
@@ -463,33 +466,46 @@ async fn database(
 
 // The checks -----------------------------------------------------------------
 
-fn check_disambiguation(
-    config: &Config,
-    wiki: &Wiki,
-    title: &str,
-    templates: &[String],
-    backlinks: &[String],
-    notes: &mut Vec<String>,
-    found: &mut Vec<String>,
-) {
+/// What the checks need to know about the article being analyzed.
+struct Article<'a> {
+    config: &'a Config,
+    wiki: &'a Wiki,
+    language: &'a str,
+    title: &'a str,
+    images: &'a [String],
+    templates: &'a [String],
+    categories: &'a [String],
+    backlinks: &'a [String],
+    links: &'a [String],
+    existing: &'a HashSet<String>,
+    external_links: usize,
+    language_links: usize,
+    length: u64,
+    is_disambig: bool,
+}
+
+fn check_disambiguation(article: &Article, notes: &mut Vec<String>, found: &mut Vec<String>) {
+    let config = article.config;
     notes.push(config.text("disambiguation_page"));
     // `Disambig` as the key also covers `Disambiguation` and its variants.
     let template = config.misc("disamb_template").to_lowercase();
-    let has_template = !template.is_empty() && templates.iter().any(|t| t.to_lowercase().starts_with(&template));
+    let has_template =
+        !template.is_empty() && article.templates.iter().any(|t| t.to_lowercase().starts_with(&template));
     if !template.is_empty() && !has_template {
         found.push(finding(config.text("disambig_template_missing")));
     }
 
-    let short = title.split_once(" (").map_or(title, |(short, _)| short);
+    let short = article.title.split_once(" (").map_or(article.title, |(short, _)| short);
     let marker = format!("({})", config.misc("disamb_key").to_lowercase());
     let short_plural = format!("{short}s");
     let short_special = format!("{short} (");
-    let links: Vec<String> = backlinks
+    let links: Vec<String> = article
+        .backlinks
         .iter()
         .filter(|link| last_word(link.as_str()) != marker)
         .filter(|link| link.as_str() != short && link.as_str() != short_plural)
         .filter(|link| !link.starts_with(&short_special))
-        .map(|link| article_link(wiki, link.as_str()))
+        .map(|link| article_link(article.wiki, link.as_str()))
         .collect();
     if !links.is_empty() {
         let message = markup(config.raw("disamb_fix_links"), &[("$", Substitution::Html(&links.join(", ")))]);
@@ -497,24 +513,15 @@ fn check_disambiguation(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn check_biography(
-    config: &Config,
-    language: &str,
-    categories: &[String],
-    templates: &[String],
-    images: &[String],
-    title: &str,
-    notes: &mut Vec<String>,
-    found: &mut Vec<String>,
-) {
+fn check_biography(article: &Article, notes: &mut Vec<String>, found: &mut Vec<String>) {
+    let config = article.config;
     let indicators = config.multi("bio_indicators");
     let mut is_bio = false;
     let mut birth = false;
-    for category in categories {
+    for category in article.categories {
         let first = first_word(category);
         let last = last_word(category);
-        if (language == "en" && last == "births") || (language == "de" && first == "geboren") {
+        if (article.language == "en" && last == "births") || (article.language == "de" && first == "geboren") {
             birth = true;
         }
         if indicators.iter().any(|indicator| indicator == &first || indicator == &last) {
@@ -526,26 +533,19 @@ fn check_biography(
         return;
     }
     notes.push(config.text("article_bio"));
-    if !has_infobox(templates) && language == "en" {
+    if !has_infobox(article.templates) && article.language == "en" {
         found.push(finding(config.text("bio_infobox")));
     }
     if !birth {
         found.push(finding(config.text("bio_birth")));
     }
-    append_image(config, title, images, found);
+    append_image(article, found);
 }
 
-fn check_place(
-    config: &Config,
-    categories: &[String],
-    templates: &[String],
-    images: &[String],
-    title: &str,
-    notes: &mut Vec<String>,
-    found: &mut Vec<String>,
-) {
+fn check_place(article: &Article, notes: &mut Vec<String>, found: &mut Vec<String>) {
+    let config = article.config;
     let indicators = config.multi("geo_indicators");
-    let is_place = categories.iter().any(|category| {
+    let is_place = article.categories.iter().any(|category| {
         let first = first_word(category);
         let singular = singular(&first);
         indicators.iter().any(|indicator| indicator == &first || indicator == &singular)
@@ -554,134 +554,105 @@ fn check_place(
         return;
     }
     notes.push(config.text("article_geo"));
-    if !has_infobox(templates) {
+    if !has_infobox(article.templates) {
         found.push(finding(config.text("no_infobox")));
     }
     let coordinate_templates = config.multi("coord_templates");
-    let has_coordinate = templates.iter().any(|template| {
+    let has_coordinate = article.templates.iter().any(|template| {
         let first = first_word(template);
         coordinate_templates.iter().any(|name| name == &first)
     });
     if !has_coordinate {
         found.push(finding(config.text("no_coord")));
     }
-    append_image(config, title, images, found);
+    append_image(article, found);
 }
 
-fn check_species(
-    config: &Config,
-    templates: &[String],
-    images: &[String],
-    title: &str,
-    notes: &mut Vec<String>,
-    found: &mut Vec<String>,
-) {
-    if !templates.iter().any(|template| first_word(template) == "taxobox") {
+fn check_species(article: &Article, notes: &mut Vec<String>, found: &mut Vec<String>) {
+    if !article.templates.iter().any(|template| first_word(template) == "taxobox") {
         return;
     }
-    notes.push(config.text("article_organism"));
-    append_image(config, title, images, found);
+    notes.push(article.config.text("article_organism"));
+    append_image(article, found);
 }
 
-fn append_image(config: &Config, title: &str, images: &[String], found: &mut Vec<String>) {
-    if !images.is_empty() {
+fn append_image(article: &Article, found: &mut Vec<String>) {
+    if !article.images.is_empty() {
         return;
     }
-    let url = commons_image_search(title);
-    found.push(finding(config.filled("search_image", &[("$1", &url)])));
+    let url = commons_image_search(article.title);
+    found.push(finding(article.config.filled("search_image", &[("$1", &url)])));
 }
 
-#[allow(clippy::too_many_arguments)]
-fn check_common(
-    config: &Config,
-    wiki: &Wiki,
-    title: &str,
-    categories: &[String],
-    backlinks: &[String],
-    links: &[String],
-    existing: &HashSet<String>,
-    external_links: usize,
-    language_links: usize,
-    length: u64,
-    is_disambig: bool,
-    found: &mut Vec<String>,
-) {
-    let search = google_search(wiki, title);
+fn check_common(article: &Article, found: &mut Vec<String>) {
+    let config = article.config;
+    let search = google_search(article.wiki, article.title);
     for (category, message) in &config.tags {
-        if categories.iter().any(|c| c == category) {
+        if article.categories.iter().any(|c| c == category) {
             found.push(finding(markup(message, &[("$1", Substitution::Text(&search))])));
         }
     }
-    if external_links == 0 && !is_disambig {
+    if article.external_links == 0 && !article.is_disambig {
         found.push(finding(config.filled("no_external_links", &[("$1", &search)])));
     }
-    if categories.is_empty() {
+    if article.categories.is_empty() {
         found.push(finding(config.text("no_categories")));
     }
-    if !is_disambig && backlinks.is_empty() {
-        let search_page =
-            format!("{}?search={}&fulltext=Search", wiki.page_url("Special:Search"), percent_encode(title));
+    if !article.is_disambig && article.backlinks.is_empty() {
+        let search_page = format!(
+            "{}?search={}&fulltext=Search",
+            article.wiki.page_url("Special:Search"),
+            percent_encode(article.title)
+        );
         found.push(finding(config.filled("orphan", &[("$1", &search_page)])));
     }
-    if links.is_empty() {
+    if article.links.is_empty() {
         found.push(finding(config.text("dead_end")));
-    } else if length > 1000 && length / (links.len() as u64) > 150 {
+    } else if article.length > 1000 && article.length / (article.links.len() as u64) > 150 {
         found.push(finding(config.text("few_links")));
     }
-    if language_links == 0 {
+    if article.language_links == 0 {
         let search = format!("{search}+site:wikipedia.org");
         found.push(finding(config.filled("langlinks", &[("$1", &search)])));
     }
-    if !is_disambig {
+    if !article.is_disambig {
         let is_stub =
-            config.stub.as_ref().is_some_and(|stub| categories.iter().any(|category| stub.is_match(category)));
+            config.stub.as_ref().is_some_and(|stub| article.categories.iter().any(|category| stub.is_match(category)));
         if is_stub {
             found.push(finding(config.filled("stub", &[("$1", &search)])));
-        } else if length < 1000 {
+        } else if article.length < 1000 {
             found.push(finding(config.filled("short", &[("$1", &search)])));
-        } else if length > 50_000 && !starts_with_list_marker(config, title) {
+        } else if article.length > 50_000 && !starts_with_list_marker(config, article.title) {
             found.push(finding(config.text("long")));
         }
     }
-    append_new_articles(config, wiki, links, existing, found);
+    append_new_articles(article, found);
 }
 
-fn append_new_articles(
-    config: &Config,
-    wiki: &Wiki,
-    links: &[String],
-    existing: &HashSet<String>,
-    found: &mut Vec<String>,
-) {
-    let missing: Vec<&String> = links.iter().filter(|link| !existing.contains(*link)).collect();
+fn append_new_articles(article: &Article, found: &mut Vec<String>) {
+    let config = article.config;
+    let missing: Vec<&String> = article.links.iter().filter(|link| !article.existing.contains(*link)).collect();
     if missing.is_empty() || missing.len() >= MAX_NEW_ARTICLES {
         return;
     }
     let label = config.plural("startarticles_sg", "startarticles_pl", missing.len());
-    let links: Vec<String> = missing.iter().map(|link| edit_link(wiki, link)).collect();
+    let links: Vec<String> = missing.iter().map(|link| edit_link(article.wiki, link)).collect();
     found.push(finding(format!("{label} {}.", links.join(", "))));
 }
 
 /// A Wiktionary page with the same title suggests a missing link to it.
-async fn check_wiktionary(
-    state: &AppState,
-    config: &Config,
-    language: &str,
-    title: &str,
-    templates: &[String],
-    is_disambig: bool,
-    found: &mut Vec<String>,
-) {
-    if templates.iter().any(|template| matches!(template.as_str(), "Wiktionary" | "Wiktionarypar")) {
+async fn check_wiktionary(state: &AppState, article: &Article<'_>, found: &mut Vec<String>) {
+    let config = article.config;
+    if article.templates.iter().any(|template| matches!(template.as_str(), "Wiktionary" | "Wiktionarypar")) {
         return;
     }
-    let Ok(wiktionary) = Wiki::new(language, "wiktionary") else { return };
+    let Ok(wiktionary) = Wiki::new(article.language, "wiktionary") else { return };
     if !wiktionary.host().ends_with(".wiktionary.org") {
         return;
     }
-    let short = match is_disambig {
-        true => title.split_once(" (").map_or(title, |(short, _)| short),
-        false => title,
+    let short = match article.is_disambig {
+        true => article.title.split_once(" (").map_or(article.title, |(short, _)| short),
+        false => article.title,
     };
     let api = match state.api(&wiktionary).await {
         Ok(api) => api,
