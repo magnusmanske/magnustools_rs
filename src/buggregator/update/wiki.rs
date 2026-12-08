@@ -1,8 +1,8 @@
 //! Issues from the watched wiki talk pages.
 
 use super::{
-    NewIssue, ToolMatcher, create_issue, db_label, db_url, format_time, sections, signature_times, trim_markup, urls,
-    user_id, wiki_users,
+    NewIssue, ToolMatcher, create_issue, db_label, db_url, format_time, sections, signature_times, trim_markup,
+    upsert_urls, upsert_users, urls, wiki_users,
 };
 use crate::buggregator::MAINTAINER;
 use crate::buggregator::issues::{self, text_id};
@@ -10,7 +10,6 @@ use crate::mediawiki;
 use crate::state::AppState;
 use crate::wiki::{Wiki, wiki_urlencode};
 use anyhow::Result;
-use std::collections::HashSet;
 use wikimisc::mysql_async::Conn;
 use wikimisc::mysql_async::prelude::Queryable;
 
@@ -214,27 +213,8 @@ async fn update_wiki_issue(conn: &mut Conn, issue_id: u64, issue: &NewIssue, wik
     )
     .await?;
     tx.exec_drop("UPDATE wiki_issue SET wikitext=? WHERE issue_id=?", (wikitext, issue_id)).await?;
-    for url in &issue.urls {
-        tx.exec_drop(
-            "INSERT INTO url_issue (url, issue_id) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE url=VALUES(url)",
-            (url, issue_id),
-        )
-        .await?;
-    }
-    let mut seen = HashSet::new();
-    for (i, name) in issue.users.iter().enumerate() {
-        let user_id = user_id(&mut tx, name, issue.site).await?;
-        if seen.insert(user_id) {
-            let role = if i == 0 { "CREATOR" } else { "UNKNOWN" };
-            tx.exec_drop(
-                "INSERT INTO user_issue (user_id, issue_id, role) VALUES (?, ?, ?)
-                 ON DUPLICATE KEY UPDATE role=IF(role='CREATOR', 'CREATOR', VALUES(role))",
-                (user_id, issue_id, role),
-            )
-            .await?;
-        }
-    }
+    upsert_urls(&mut tx, issue_id, &issue.urls).await?;
+    upsert_users(&mut tx, issue_id, issue.site, issue.users.iter().map(String::as_str)).await?;
     tx.commit().await?;
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! Issues from GitHub and Codeberg.
 
-use super::{NewIssue, create_issue, db_label, db_url, format_time, urls, user_id};
+use super::{NewIssue, create_issue, db_label, db_url, format_time, upsert_urls, upsert_users, urls};
 use crate::buggregator::issues::text_id;
 use crate::buggregator::safe_url;
 use crate::state::AppState;
@@ -285,22 +285,10 @@ async fn update_forge_issue(conn: &mut Conn, issue_id: u64, forge: Forge, json: 
         (issue_status(json), db_label(title), url, description_id, updated.as_deref(), updated.as_deref(), issue_id),
     )
     .await?;
-    for url in urls(description) {
-        tx.exec_drop(
-            "INSERT INTO url_issue (url, issue_id) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE url=VALUES(url)",
-            (url, issue_id),
-        )
-        .await?;
-    }
+    let urls = urls(description);
+    upsert_urls(&mut tx, issue_id, &urls).await?;
     if let Some(login) = json["user"]["login"].as_str() {
-        let user_id = user_id(&mut tx, login, forge.site()).await?;
-        tx.exec_drop(
-            "INSERT INTO user_issue (user_id, issue_id, role) VALUES (?, ?, 'CREATOR')
-             ON DUPLICATE KEY UPDATE role=IF(role='CREATOR', 'CREATOR', VALUES(role))",
-            (user_id, issue_id),
-        )
-        .await?;
+        upsert_users(&mut tx, issue_id, forge.site(), std::iter::once(login)).await?;
     }
     tx.commit().await?;
     Ok(())

@@ -5,7 +5,7 @@
 //! tasks found there and tasks already stored are fetched again each run, so
 //! their status and title stay current.
 
-use super::{NewIssue, ToolMatcher, create_issue, db_label, db_url, user_id};
+use super::{NewIssue, ToolMatcher, create_issue, db_label, db_url, upsert_urls, upsert_users};
 use crate::buggregator::issues::text_id;
 use crate::regex;
 use crate::state::AppState;
@@ -139,7 +139,7 @@ fn parse_task(html: &str, id: u64) -> Option<Task> {
 
 /// Visible text of an HTML fragment.
 fn html_text(html: &str) -> String {
-    unescape_html(TAG.replace_all(html, " ").as_ref()).split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::text::collapse_whitespace(&unescape_html(TAG.replace_all(html, " ").as_ref()))
 }
 
 /// A new issue only for an open task that names a tool. Closed tasks are not
@@ -194,22 +194,10 @@ async fn store_task(conn: &mut Conn, task: &Task, tool: Option<u64>) -> Result<(
         ),
     )
     .await?;
-    for url in super::urls(&task.description) {
-        tx.exec_drop(
-            "INSERT INTO url_issue (url, issue_id) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE url=VALUES(url)",
-            (url, issue_id),
-        )
-        .await?;
-    }
+    let urls = super::urls(&task.description);
+    upsert_urls(&mut tx, issue_id, &urls).await?;
     if let Some(user) = &task.user {
-        let user_id = user_id(&mut tx, user, "PHABRICATOR").await?;
-        tx.exec_drop(
-            "INSERT INTO user_issue (user_id, issue_id, role) VALUES (?, ?, 'CREATOR')
-             ON DUPLICATE KEY UPDATE role=IF(role='CREATOR', 'CREATOR', VALUES(role))",
-            (user_id, issue_id),
-        )
-        .await?;
+        upsert_users(&mut tx, issue_id, "PHABRICATOR", std::iter::once(user.as_str())).await?;
     }
     tx.commit().await?;
     Ok(())

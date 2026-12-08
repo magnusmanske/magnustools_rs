@@ -187,27 +187,8 @@ async fn create_issue(conn: &mut impl Queryable, issue: &NewIssue) -> Result<u64
     )
     .await?;
     let issue_id = super::last_id(conn).await?;
-    for url in &issue.urls {
-        conn.exec_drop(
-            "INSERT INTO url_issue (url, issue_id) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE url=VALUES(url)",
-            (url, issue_id),
-        )
-        .await?;
-    }
-    let mut seen = HashSet::new();
-    for (i, name) in issue.users.iter().enumerate() {
-        let user_id = user_id(conn, name, issue.site).await?;
-        if seen.insert(user_id) {
-            let role = if i == 0 { "CREATOR" } else { "UNKNOWN" };
-            conn.exec_drop(
-                "INSERT INTO user_issue (user_id, issue_id, role) VALUES (?, ?, ?)
-                 ON DUPLICATE KEY UPDATE role=IF(role='CREATOR', 'CREATOR', VALUES(role))",
-                (user_id, issue_id, role),
-            )
-            .await?;
-        }
-    }
+    upsert_urls(conn, issue_id, &issue.urls).await?;
+    upsert_users(conn, issue_id, issue.site, issue.users.iter().map(String::as_str)).await?;
     Ok(issue_id)
 }
 
@@ -237,6 +218,42 @@ async fn user_id(conn: &mut impl Queryable, name: &str, site: &str) -> Result<u6
     )
     .await?;
     super::last_id(conn).await
+}
+
+/// Links an issue to `urls`; repeating one is harmless.
+async fn upsert_urls(conn: &mut impl Queryable, issue_id: u64, urls: &[String]) -> Result<()> {
+    for url in urls {
+        conn.exec_drop(
+            "INSERT INTO url_issue (url, issue_id) VALUES (?, ?)
+             ON DUPLICATE KEY UPDATE url=VALUES(url)",
+            (url, issue_id),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Links an issue to `users`; the first one (who created it) stays the creator.
+async fn upsert_users<'a>(
+    conn: &mut impl Queryable,
+    issue_id: u64,
+    site: &str,
+    users: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    let mut seen = HashSet::new();
+    for (index, name) in users.into_iter().enumerate() {
+        let id = user_id(conn, name, site).await?;
+        if seen.insert(id) {
+            let role = if index == 0 { "CREATOR" } else { "UNKNOWN" };
+            conn.exec_drop(
+                "INSERT INTO user_issue (user_id, issue_id, role) VALUES (?, ?, ?)
+                 ON DUPLICATE KEY UPDATE role=IF(role='CREATOR', 'CREATOR', VALUES(role))",
+                (id, issue_id, role),
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 static HEADING: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*={2,}\s*(.+?)\s*={2,}\s*$"));
