@@ -30,6 +30,12 @@ pub fn db_title_without_namespace(input: &str, api: &Api) -> String {
     db_title(&Title::new_from_full(input.trim(), api).with_underscores())
 }
 
+/// A category name as the database has it, stripping the namespace prefix in
+/// whatever language the wiki uses (`Category:`, `Kategorie:`, …).
+pub fn category_db_title(input: &str, api: &Api) -> String {
+    db_title_without_namespace(input, api)
+}
+
 /// The category depth, as the form offers it.
 pub fn depth(value: Option<&str>) -> u32 {
     value.and_then(|d| d.trim().parse().ok()).unwrap_or(1).clamp(1, MAX_DEPTH)

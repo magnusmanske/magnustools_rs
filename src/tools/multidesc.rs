@@ -95,8 +95,8 @@ pub async fn handler(
 
     if raw {
         let body = if request.js {
-            let escaped = page.output.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
-            format!("function whatisthat_get_descriptions () {{\nreturn \"{escaped}\";\n}}")
+            let json = serde_json::to_string(&page.output).unwrap_or_else(|_| "\"\"".to_string());
+            format!("function whatisthat_get_descriptions () {{\nreturn {json};\n}}")
         } else {
             page.output.clone()
         };
@@ -514,7 +514,8 @@ fn normalize_image(image: &str) -> String {
         }
         _ => image,
     };
-    image.trim().replace(' ', "_")
+    // Database titles (and `globalimagelinks.gil_to`) start with a capital.
+    ucfirst(&image.trim().replace(' ', "_")).into_owned()
 }
 
 fn clean_description(description: &str) -> String {
@@ -572,6 +573,7 @@ mod tests {
         }
         assert_eq!(normalize_image("File:A b.jpg"), "A_b.jpg");
         assert_eq!(normalize_image("image:A_b.jpg"), "A_b.jpg");
+        assert_eq!(normalize_image("file:foo.jpg"), "Foo.jpg");
         assert_eq!(normalize_image("Template:A b.jpg"), "Template:A_b.jpg", "other namespaces are kept");
         assert_eq!(normalized_file(":File:A_b.jpg"), "file:a b.jpg");
     }

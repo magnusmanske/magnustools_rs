@@ -254,7 +254,7 @@ struct DisplaySearch {
     rows: Vec<DisplayRow>,
     note: Option<String>,
     tier: Option<&'static str>,
-    next_url: String,
+    next_url: Option<String>,
     prev_url: Option<String>,
 }
 
@@ -340,11 +340,12 @@ pub async fn handler(
             {
                 page.edit_fields = build_edit_fields(&params, detail);
             }
+            let more = params.mode != Mode::Game && search.results.len() >= params.max_results;
             page.search = Some(DisplaySearch {
                 rows,
                 note: search.note,
                 tier: search.tier,
-                next_url: page_url(&request, search.offset),
+                next_url: more.then(|| page_url(&request, search.offset)),
                 prev_url: (params.offset > 0)
                     .then(|| page_url(&request, params.offset.saturating_sub(params.max_results))),
             });
@@ -1015,7 +1016,7 @@ mod tests {
                 rows: vec![row],
                 note: None,
                 tier: None,
-                next_url: "/next".into(),
+                next_url: Some("/next".into()),
                 prev_url: None,
             }),
             error: None,

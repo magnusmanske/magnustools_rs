@@ -194,7 +194,9 @@ async fn results(
     extended: bool,
     size_sorted: bool,
 ) -> Result<(Results, bool), AppError> {
-    let tree = state.replicas.category_tree(wiki, category, depth).await?;
+    let api = state.api(wiki).await?;
+    let category = crate::tools::interwiki::category_db_title(category, &api);
+    let tree = state.replicas.category_tree(wiki, &category, depth).await?;
     let mut conn =
         state.replicas.conn(wiki, &["page", "categorylinks", "linktarget", "flaggedpages", "revision"]).await?;
     let sql = "SELECT lt.lt_title, p.page_title, p.page_len, r.rev_len, fp.fp_stable

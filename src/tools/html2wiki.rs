@@ -61,12 +61,12 @@ static STYLE_ATTR: LazyLock<Regex> = LazyLock::new(|| regex(r#"(?i)\s+style\s*=\
 static FONT_TAG: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)</?font\b[^>]*>"));
 static SPAN_TAG: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)</?span\b[^>]*>"));
 static TABLE_END: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)</table>"));
-static ENDS_DROPPED: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)</(caption|tr|th|td)>"));
+static ENDS_DROPPED: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)</(caption|tr|th|td)>|</?(thead|tbody|tfoot)>"));
 static TABLE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)<table([^>]*)>"));
 static CAPTION: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)<caption>"));
-static ROW: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)<tr(.*?)>"));
-static HEADER: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)<th(.*?)>"));
-static CELL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)<td(.*?)>"));
+static ROW: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)<tr\b([^>]*)>"));
+static HEADER: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)<th\b([^>]*)>"));
+static CELL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)<td\b([^>]*)>"));
 static LINE_START_SPACES: LazyLock<Regex> = LazyLock::new(|| regex(r"\n *"));
 static ROW_AFTER_TABLE_START: LazyLock<Regex> = LazyLock::new(|| regex(r"\{\|(.*)\n\|-+ *\n"));
 static OTHER_TAGS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
@@ -190,6 +190,20 @@ mod tests {
             convert(html, options(3, false, true, true)),
             "\n{| class=\"x\"\n|+Cap\n|--- style=\"a\"\n| colspan=2 | '''bold''' a&#124;b&#33;\n|--- \n| x\n| y\nz\n|}"
         );
+    }
+
+    #[test]
+    fn table_sections_are_not_cells() {
+        let wiki = convert(
+            "<table><thead><tr><th>H</th></tr></thead><tbody><tr><td>x</td></tr></tbody></table>",
+            options(1, false, false, false),
+        );
+        assert!(!wiki.contains("! ead"), "{wiki}");
+        assert!(!wiki.contains("|- ead"), "{wiki}");
+        assert!(wiki.contains("! H"), "{wiki}");
+        assert!(wiki.contains("| x"), "{wiki}");
+        let track = convert("<table><track><tr><td>x</td></tr></table>", options(1, false, false, false));
+        assert!(!track.contains("|- ack"), "{track}");
     }
 
     #[test]

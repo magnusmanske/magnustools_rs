@@ -2,7 +2,7 @@
 //! ("Bad Boys"), or how long their description pages have been left alone
 //! ("Bad Old Ones").
 
-use crate::mediawiki::Api;
+use crate::mediawiki::{self, Api};
 use crate::regex;
 use crate::replicas::{db_title, display_title, select_in};
 use crate::state::AppState;
@@ -449,12 +449,12 @@ fn edit_button(wiki: &Wiki, file: &str, text: &str, base_timestamp: i64) -> Edit
     let title = format!("File:{file}");
     let query = serde_urlencoded::to_string([("title", title.as_str()), ("action", "edit")]).unwrap_or_default();
     let edit_time =
-        DateTime::<Utc>::from_timestamp(base_timestamp, 0).unwrap_or_else(Utc::now).format("%Y%m%d%H%M%S").to_string();
+        mediawiki::mw_timestamp_at(DateTime::<Utc>::from_timestamp(base_timestamp, 0).unwrap_or_else(Utc::now));
     EditButton {
         action_url: format!("{}?{query}", wiki.index_url()),
         text: text.to_string(),
         summary: REMOVE_TAGS_SUMMARY.to_string(),
-        start_time: Utc::now().format("%Y%m%d%H%M%S").to_string(),
+        start_time: mediawiki::now_mw(),
         edit_time,
     }
 }

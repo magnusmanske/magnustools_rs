@@ -96,7 +96,9 @@ async fn results(
     depth: u32,
     redirects: bool,
 ) -> Result<Results, AppError> {
-    let tree = state.replicas.category_tree(wiki, category, depth).await?;
+    let api = state.api(wiki).await?;
+    let category = crate::tools::interwiki::category_db_title(category, &api);
+    let tree = state.replicas.category_tree(wiki, &category, depth).await?;
     let mut conn = state.replicas.conn(wiki, &["page", "categorylinks", "linktarget", "flaggedpages"]).await?;
     let redirects = if redirects { "AND page_is_redirect=1" } else { "" };
     let sql = format!(

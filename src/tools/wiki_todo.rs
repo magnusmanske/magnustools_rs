@@ -152,12 +152,17 @@ pub async fn handler(
         for attempt in 1..=MAX_ATTEMPTS {
             page.tried = attempt;
             let title = random_title(&api).await?;
-            if let Some(analysis) = analyze(&state, &config, &api, &wiki, &language, &title).await? {
-                let done = analysis.skipped.is_none() && !analysis.found.is_empty();
-                page.result = Some(analysis);
-                if done {
-                    break;
+            // A page can be deleted between the draw and the analysis.
+            match analyze(&state, &config, &api, &wiki, &language, &title).await {
+                Ok(Some(analysis)) => {
+                    let done = analysis.skipped.is_none() && !analysis.found.is_empty();
+                    page.result = Some(analysis);
+                    if done {
+                        break;
+                    }
                 }
+                Ok(None) | Err(AppError::BadRequest(_)) => {}
+                Err(e) => return Err(e),
             }
         }
         if page.result.is_none() {
@@ -267,13 +272,13 @@ async fn analyze(
     images.retain(|image| !used_in_templates.contains(&db_title(image)));
 
     let items = vec![
-        count_item(config, images.len(), "images_sg", "images_pl"),
+        count_item_with_more(config, images.len(), "images_sg", "images_pl"),
         count_item_with_more(config, backlinks.len(), "linksin_sg", "linksin_pl"),
         outgoing_item(config, &links, &existing),
-        count_item(config, external_links, "linksext_sg", "linksext_pl"),
-        count_item(config, language_links, "linkslang_sg", "linkslang_pl"),
-        count_item(config, templates.len(), "templates_sg", "templates_pl"),
-        count_item(config, categories.len(), "categories_sg", "categories_pl"),
+        count_item_with_more(config, external_links, "linksext_sg", "linksext_pl"),
+        count_item_with_more(config, language_links, "linkslang_sg", "linkslang_pl"),
+        count_item_with_more(config, templates.len(), "templates_sg", "templates_pl"),
+        count_item_with_more(config, categories.len(), "categories_sg", "categories_pl"),
         format!("{length} bytes"),
         format!("{}: {}", config.label("lastchanged", "Last changed"), format_timestamp(touched)),
     ];

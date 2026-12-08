@@ -172,8 +172,10 @@ async fn tar_response(state: &AppState, page: &mut Page<'_>, category: &str) -> 
 /// The file names in the category tree, sorted and deduplicated.
 async fn names(state: &AppState, category: &str, depth: u32, limit: usize) -> Result<(Vec<String>, bool), AppError> {
     let commons = Wiki::commons();
+    let api = state.api(&commons).await?;
+    let category = crate::tools::interwiki::category_db_title(category, &api);
     let mut names =
-        state.replicas.some_pages_in_tree(&commons, category, depth, NS_FILE, Some(limit.saturating_add(1))).await?;
+        state.replicas.some_pages_in_tree(&commons, &category, depth, NS_FILE, Some(limit.saturating_add(1))).await?;
     let truncated = names.len() > limit;
     names.truncate(limit);
     names.sort_unstable();

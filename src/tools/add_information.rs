@@ -12,7 +12,6 @@ use crate::wiki::{COMMONS_LANGUAGE, DEFAULT_PROJECT, Wiki, ucfirst, wiki_urlenco
 use askama::Template;
 use axum::extract::State;
 use axum::response::Html;
-use chrono::Utc;
 use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 use serde_json::Value;
@@ -160,7 +159,7 @@ async fn edit(state: &AppState, request: &Request, image: &str) -> Result<Edit, 
         summary: format!("Adding {{{{{}}}}} template (using {TOOL_URL} )", draft.template),
         wikitext: draft.wikitext,
         edit_time: info.edit_time,
-        start_time: Utc::now().format("%Y%m%d%H%M%S").to_string(),
+        start_time: mediawiki::now_mw(),
         submit: request.debug.is_none(),
     })
 }
@@ -198,7 +197,7 @@ fn parse_file_info(page: &Value) -> Option<FileInfo> {
     Some(FileInfo {
         text: COMMENT.replace_all(text, "").trim().to_string(),
         uploader: info["user"].as_str().unwrap_or_default().to_string(),
-        edit_time: revision["timestamp"].as_str().unwrap_or_default().chars().filter(char::is_ascii_digit).collect(),
+        edit_time: mediawiki::mw_timestamp(revision["timestamp"].as_str().unwrap_or_default()),
         exif_date: EXIF_DATES.iter().find_map(|name| exif(name)).map(str::to_string),
     })
 }

@@ -695,13 +695,24 @@ fn element_name(name: &str) -> String {
     }
 }
 
-/// As PHP's DOM wrote text: `&`, `<` and `>` escaped.
+/// As PHP's DOM wrote text, escaped for XML; characters XML forbids are
+/// dropped so the output stays well-formed. Quotes are only escaped in
+/// attributes.
 fn text_escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    let cleaned: String = text.chars().filter(|c| is_valid_xml_char(*c)).collect();
+    wikimisc::escape::html_text(&cleaned).into_owned()
 }
 
 fn attribute(text: &str) -> String {
-    text_escape(text).replace('"', "&quot;")
+    let cleaned: String = text.chars().filter(|c| is_valid_xml_char(*c)).collect();
+    wikimisc::escape::xml(&cleaned).into_owned()
+}
+
+fn is_valid_xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r')
+        || ('\u{20}'..='\u{D7FF}').contains(&c)
+        || ('\u{E000}'..='\u{FFFD}').contains(&c)
+        || c >= '\u{10000}'
 }
 
 /// A JSON value as element text; structures as JSON.
@@ -784,6 +795,12 @@ mod tests {
         );
         let single = json!({"extmetadata": {"ImageDescription": {"value": "Just one"}}});
         assert_eq!(descriptions(single.as_object().unwrap()), pairs(&[("default", "Just one")]));
+    }
+
+    #[test]
+    fn text_escaping_drops_control_characters() {
+        assert_eq!(text_escape("a\u{0}b\u{8}c\td"), "abc\td");
+        assert_eq!(attribute("a\"b&"), "a&quot;b&amp;");
     }
 
     #[test]

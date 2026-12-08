@@ -311,7 +311,7 @@ impl User<'_> {
 /// The file name on the wiki: as given, or the URL's last part; spaces as underscores, first letter upper case.
 fn upload_name(newfile: &str, url: &str) -> String {
     let name = match newfile.trim() {
-        "" => url.rsplit('/').next().unwrap_or_default(),
+        "" => url.rsplit('/').next().unwrap_or_default().split(['?', '#']).next().unwrap_or_default(),
         name => name,
     };
     let name = name.replace(' ', "_");
@@ -417,6 +417,7 @@ mod tests {
     fn file_names() {
         assert_eq!(upload_name("", "https://x.org/a/my photo.jpg"), "My_photo.jpg");
         assert_eq!(upload_name(" été 2024.png ", "https://x.org/y"), "Été_2024.png");
+        assert_eq!(upload_name("", "https://x.org/a/photo.jpg?download=1#top"), "Photo.jpg");
     }
 
     #[test]

@@ -47,8 +47,10 @@ pub async fn handler(State(state): State<Arc<AppState>>, Params(request): Params
 
 async fn viaf(http: &reqwest::Client, key: &str, id: &str) -> Answer {
     let request = if !key.is_empty() {
+        // A quoted CQL value; embedded quotes would end it early.
+        let terms = format!("local.names = \"{}\"", key.replace('"', ""));
         http.get(VIAF_SEARCH)
-            .query(&[("query", format!("local.names = {key}").as_str()), ("maximumRecords", "10")])
+            .query(&[("query", terms.as_str()), ("maximumRecords", "10")])
             .header(reqwest::header::ACCEPT, "application/json")
     } else if !id.is_empty() {
         let payload = json!({
@@ -59,7 +61,7 @@ async fn viaf(http: &reqwest::Client, key: &str, id: &str) -> Answer {
     } else {
         return Answer::status("key or id required");
     };
-    let result = match request.send().await {
+    let result = match request.send().await.and_then(reqwest::Response::error_for_status) {
         Ok(response) => response.json::<Value>().await.ok(),
         Err(e) => {
             tracing::warn!("VIAF: {e}");

@@ -4,7 +4,7 @@
 use crate::mediawiki::{self, strip_namespace};
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
-use crate::wiki::{Wiki, default_commons_language, default_commons_project, wiki_urlencode};
+use crate::wiki::{Wiki, default_commons_language, default_commons_project, ucfirst, wiki_urlencode};
 use askama::Template;
 use axum::extract::State;
 use axum::http::header;
@@ -105,7 +105,7 @@ fn listed_files(wikitext: &str) -> Vec<String> {
         .lines()
         .filter_map(|line| line.strip_prefix('*'))
         .map(|item| item.trim_start_matches('*').trim())
-        .map(|item| strip_namespace(item, FILE_NAMESPACES).unwrap_or(item).replace('_', " "))
+        .map(|item| ucfirst(&strip_namespace(item, FILE_NAMESPACES).unwrap_or(item).replace('_', " ")).into_owned())
         .filter(|item| !item.is_empty())
         .collect()
 }
@@ -146,7 +146,7 @@ async fn media_info(
         let json = mediawiki::api(http, wiki, &params).await?;
         for page in json["query"]["pages"].as_array().into_iter().flatten() {
             let Some(title) = page["title"].as_str() else { continue };
-            let name = title.split_once(':').map_or(title, |(_, n)| n).to_string();
+            let name = ucfirst(title.split_once(':').map_or(title, |(_, n)| n)).into_owned();
             let ii = &page["imageinfo"][0];
             let is_media = matches!(ii["mediatype"].as_str(), Some("AUDIO" | "VIDEO"));
             info.insert(name, MediaInfo { is_media, seconds: length(&ii["metadata"]) });

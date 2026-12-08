@@ -2,7 +2,7 @@
 //! uploads (same size, dimensions and bit depth) or in categories (a
 //! `{{duplicate}}` template in the description).
 
-use crate::mediawiki::{PageContent, page_contents, title_key};
+use crate::mediawiki::{PageContent, mw_timestamp, now_mw, page_contents, title_key};
 use crate::replicas::{db_title, display_title, select_in};
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
@@ -10,7 +10,7 @@ use crate::wiki::{Wiki, default_commons_language, percent_encode, ucfirst, wiki_
 use askama::Template;
 use axum::extract::State;
 use axum::response::Html;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -470,8 +470,8 @@ fn superseded_form(wiki: &Wiki, info: &ImageInfo, content: &PageContent, note: &
         summary: format!(
             "{{{{duplicate}}}} is only for exactly identical images, please don't use it for different file types, they cannot be identical{note}"
         ),
-        edittime: content.timestamp.clone(),
-        starttime: start_time(),
+        edittime: mw_timestamp(&content.timestamp),
+        starttime: now_mw(),
     })
 }
 
@@ -490,7 +490,7 @@ fn universal_form(wiki: &Wiki, reason: &str, original: &str, duplicate: &str, no
         ),
         summary: format!("Dummy section, heading can be deleted{note}"),
         edittime: String::new(),
-        starttime: start_time(),
+        starttime: now_mw(),
     }
 }
 
@@ -554,14 +554,10 @@ fn next_url(request: &Request, paging: &Paging) -> String {
     )
 }
 
-/// Edge-case helper for the time left in a form, as the old edit button had it.
-fn start_time() -> String {
-    (Utc::now() + Duration::hours(12)).format("%Y%m%d%H%M%S").to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Duration;
 
     #[test]
     fn duplicate_templates_are_recognised() {

@@ -3,6 +3,7 @@
 
 use crate::wiki::Wiki;
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 
 pub use wikimisc::mediawiki::{Api, MediaWikiError, Page, Title};
@@ -18,6 +19,25 @@ pub struct PageContent {
     /// The last revision's timestamp (`2026-11-13T12:34:56Z`), for edit forms.
     pub timestamp: String,
     pub user: String,
+}
+
+/// `YYYYMMDDHHMMSS`, MediaWiki's edit-form timestamp, for a point in time.
+pub fn mw_timestamp_at(time: DateTime<Utc>) -> String {
+    time.format("%Y%m%d%H%M%S").to_string()
+}
+
+/// The current time in MediaWiki's edit-form timestamp.
+pub fn now_mw() -> String {
+    mw_timestamp_at(Utc::now())
+}
+
+/// An ISO/RFC 3339 timestamp as MediaWiki's edit-form timestamp. A compact
+/// form's digits are used if it does not parse.
+pub fn mw_timestamp(iso: &str) -> String {
+    match DateTime::parse_from_rfc3339(iso.trim()) {
+        Ok(time) => mw_timestamp_at(time.with_timezone(&Utc)),
+        Err(_) => iso.chars().filter(char::is_ascii_digit).take(14).collect(),
+    }
 }
 
 /// The key that matches an API title to a requested one: spaces for
@@ -45,11 +65,15 @@ pub async fn page_contents(
                 ("prop", "revisions"),
                 ("rvprop", "content|timestamp|user"),
                 ("rvslots", "main"),
+                ("rvlimit", "1"),
                 ("redirects", "1"),
                 ("titles", titles.as_str()),
             ],
         )
         .await?;
+        if json.get("continue").is_some() {
+            tracing::warn!("page_contents: the API returned a continuation; some pages may be missing");
+        }
         parse_query_pages(&mut pages, &json["query"]);
     }
     Ok(pages)
@@ -159,6 +183,13 @@ pub fn database_title(namespace: i64, title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_form_timestamps() {
+        assert_eq!(mw_timestamp("2026-11-13T12:34:56Z"), "20261113123456");
+        assert_eq!(mw_timestamp("20261113123456"), "20261113123456");
+        assert_eq!(mw_timestamp_at(DateTime::from_timestamp(0, 0).unwrap()), "19700101000000");
+    }
 
     #[test]
     fn database_titles() {

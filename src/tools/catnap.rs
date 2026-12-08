@@ -1,7 +1,7 @@
 //! `catnap.php`: the articles in a category, grouped by the other categories
 //! they are in.
 
-use crate::replicas::{CATEGORY_TABLES, select_in};
+use crate::replicas::{CATEGORY_TABLES, db_title, select_in};
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
 use crate::wiki::{Wiki, default_language, default_project, percent_encode};
@@ -140,8 +140,10 @@ async fn load(state: &AppState, wiki: &Wiki, request: &Request, min_group: usize
     let ignore: Vec<String> = request
         .ignore
         .lines()
-        .map(|line| line.trim_end_matches('\r').trim().replace(' ', "_"))
+        .map(|line| line.trim_end_matches('\r').trim())
+        .map(|line| crate::mediawiki::strip_namespace(line, &["category"]).unwrap_or(line))
         .filter(|line| !line.is_empty())
+        .map(db_title)
         .collect();
     let groups = group_pages(&pages, &links, &ignore, &category, min_group);
 
@@ -150,7 +152,6 @@ async fn load(state: &AppState, wiki: &Wiki, request: &Request, min_group: usize
     let mut other: Vec<PageLink> =
         pages.iter().filter(|(id, _)| !listed.contains(id)).map(|(_, title)| page_link(wiki, title)).collect();
     other.sort_by(|a, b| a.title.cmp(&b.title));
-    let _ = page_index;
 
     let groups = groups
         .into_iter()

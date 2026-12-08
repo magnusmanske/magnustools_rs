@@ -241,9 +241,25 @@ async fn enrich(state: &AppState, pool: &[PoolItem]) -> Result<HashMap<u32, Item
 }
 
 async fn write(state: &AppState, items: HashMap<u32, Item>) -> Result<()> {
+    let mut conn = state.terminator_db.conn().await.context("connecting to the terminator database")?;
+    // Only one refresh at a time; a second would drop the first's build table.
+    let locked: Option<(i64,)> =
+        conn.exec_first("SELECT GET_LOCK('terminator_refresh', 0)", ()).await.context("taking the refresh lock")?;
+    if locked != Some((1,)) {
+        tracing::warn!("a terminator refresh is already running; skipping this one");
+        return Ok(());
+    }
+    let result = write_locked(&mut conn, items).await;
+    // Named locks belong to the session, and the pool keeps the session; release explicitly.
+    if let Err(e) = conn.query_drop("DO RELEASE_LOCK('terminator_refresh')").await {
+        tracing::warn!("could not release the terminator refresh lock: {e:#}");
+    }
+    result
+}
+
+async fn write_locked(conn: &mut Conn, items: HashMap<u32, Item>) -> Result<()> {
     let mut items: Vec<Item> = items.into_values().collect();
     items.sort_by(|a, b| b.item.score.cmp(&a.item.score).then_with(|| a.item.q.cmp(&b.item.q)));
-    let mut conn = state.terminator_db.conn().await.context("connecting to the terminator database")?;
     for statement in SCHEMA {
         conn.query_drop(*statement).await?;
     }
@@ -274,12 +290,12 @@ async fn write(state: &AppState, items: HashMap<u32, Item>) -> Result<()> {
                 });
                 rows += 1;
                 if batch.len() >= INSERT_BATCH {
-                    insert_batch(&mut conn, search_type, language, &batch, &mut rng).await?;
+                    insert_batch(conn, search_type, language, &batch, &mut rng).await?;
                     batch.clear();
                 }
             }
             if !batch.is_empty() {
-                insert_batch(&mut conn, search_type, language, &batch, &mut rng).await?;
+                insert_batch(conn, search_type, language, &batch, &mut rng).await?;
             }
             tracing::info!("{search_type}/{language}: {rows} rows");
         }

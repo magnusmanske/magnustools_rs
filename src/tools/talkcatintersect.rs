@@ -83,9 +83,12 @@ async fn results(state: &AppState, request: &Request, depth: u32, limit: u64) ->
         JOIN categorylinks cl ON cl.cl_from=tp.page_id AND cl.cl_type='page'
         JOIN linktarget lt ON lt.lt_id=cl.cl_target_id
         WHERE p.page_namespace=0 AND lt.lt_namespace=14 AND lt.lt_title=? AND p.page_title IN";
-    let suffix = format!("ORDER BY p.page_title LIMIT {limit}");
+    // The limit and order are global: `select_in` would apply them per chunk.
     let params = [Value::from(category_title(&request.tpcategory, &api))];
-    let titles: Vec<String> = select_in(&mut conn, sql, &suffix, &params, &articles).await?;
+    let mut titles: Vec<String> = select_in(&mut conn, sql, "", &params, &articles).await?;
+    titles.sort();
+    titles.dedup();
+    titles.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     let entries = titles
         .into_iter()
         .map(|title| {

@@ -264,6 +264,12 @@ pub async fn handler(
         .await?;
 
         if output_pagepile && !fetch.rows.is_empty() {
+            // Do not silently create a pile of only part of the results.
+            if fetch.capped {
+                return Err(AppError::BadRequest(format!(
+                    "More than {MAX_OUTPUT} results were found; narrow the category, starts-with or PagePile to create a complete pile."
+                )));
+            }
             let wiki = match target {
                 Target::Wikidata => Wiki::wikidata(),
                 Target::Source => wiki1.clone(),
@@ -408,7 +414,7 @@ async fn fetch_matches(
         let mut rows: Vec<Match> = rows.into_iter().map(|(item, page)| Match { item, page }).collect();
         let has_next = rows.len() > take;
         rows.truncate(take);
-        return Ok(Fetch { rows, has_next, capped: false });
+        return Ok(Fetch { rows, has_next, capped: all && has_next });
     }
 
     if category_pages.is_some_and(|pages| pages.is_empty()) || pile_items.is_some_and(|items| items.is_empty()) {
@@ -460,7 +466,7 @@ async fn labels(state: &AppState, ids: &[u64], language: &str) -> Result<HashMap
         ]);
         let json = api.query_api_json(&params, "GET").await?;
         for (qid, entity) in json["entities"].as_object().into_iter().flatten() {
-            let label = ["language", "en", "mul"]
+            let label = [language, "en", "mul"]
                 .iter()
                 .find_map(|language| entity["labels"][*language]["value"].as_str())
                 .unwrap_or(qid);
