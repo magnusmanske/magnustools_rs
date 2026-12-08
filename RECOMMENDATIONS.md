@@ -18,41 +18,18 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 ## P2 — Correctness bugs
 
 ### Buggregator
-- `api.rs:33-35`: if `buggregator_oauth` is `None`, *every* action fails, including read-only ones (`get_issues`, `dashboard`, …). Fix: require OAuth only for login and editor actions.
-- `update/wiki.rs:38-40`: `Wiki::from_dbname(..)?` and `page_wikitext(..).await?` abort the whole hourly sync on a single bad page. Fix: warn and `continue`, as forge and phabricator already do.
 - `update/forge.rs:203-205, 308-316`: issues that already exist (matched by URL) never get `ensure_mapping`. Rows without a `git_issue` mapping (legacy imports, see `dedupe.rs`) are therefore never auto-closed.
 - `update/forge.rs:188, 279-283`, `update/phabricator.rs:177-178`: status is written directly, bypassing `issues::set_status`, so changes aren't logged. A manual CLOSED on an issue that is still open upstream is reopened every hour. Fix: go through `set_status`, and only when the status actually changes.
 - `dashboard/ingest.rs:43-70, 156-165`: a push does many writes with no transaction, and the series `INSERT` isn't idempotent. Two replicas pushing a new series at the same time cause a 500 after partial writes. The revive step (90-98) also runs before the gap check, so a push rejected with 429 can still revive a dead instance. Fix: wrap the push in a transaction, use `ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)`, and run the gap check first.
 - `dashboard/ingest.rs:178`: `INSERT IGNORE` hides every error, not just duplicate keys. Fix: use `ON DUPLICATE KEY UPDATE`.
-- `api.rs:76, 128-129`: `new_tool_id=abc` parses to 0, which means "remove tool". Fix: parse to `Option<u64>`, and return 400 for garbage.
 - `update/wiki.rs:79-84`: SECTIONS issues are keyed by `(label, page)` under a case-insensitive collation. Two sections with the same heading on one page overwrite each other's issue on every run.
-- `update/mod.rs:383`: `\b{name}\b` never matches tool names that start or end with punctuation (e.g. `what else?`).
-- `toolinfo.rs:77-80, 97`: the collision fallback name isn't sanitised or re-checked for uniqueness, and `url` doesn't go through `safe_url`.
 - No code path closes wiki issues whose section was archived or removed, so they stay OPEN forever. This needs a decision on the intended behaviour.
 
 ### Tools
-- `not_in_the_other_language.rs:460`: `["language", "en", "mul"]` looks up the *literal* key `"language"`, so labels in the wiki's own language are never shown.
-- `filedupes.rs:466`: `edittime` is the ISO timestamp from `page_contents`, but `wpEdittime` needs `YYYYMMDDHHMMSS`, which can produce false edit conflicts. `start_time()` (551-553) sets `wpStarttime` 12 h in the future, which hides later deletions. Fix: shared `mw_timestamp()` / `now_mw()` helpers in `mediawiki.rs`. `add_information.rs:201` and `usualsuspects.rs:451` convert by hand.
-- `talkcatintersect.rs:86-88`: `ORDER BY … LIMIT` is applied per 5,000-title chunk inside `select_in`. The page can then show up to 4×limit rows, not globally sorted. Fix: sort and truncate after `select_in`.
-- **Category input parsing differs between tools**: `deep_insight`, `deep_out_of_sight`, `herding_sheep` and `can_i_haz_files` strip nothing, and rely on a case-sensitive `trim_start_matches("Category:")`. `Kategorie:Foo` on de.wikipedia (the deep_* default) finds nothing. Fix: one `category_db_title(input, &api)` helper based on `interwiki::db_title_without_namespace`, used everywhere.
-- `html2wiki.rs:67-69`: `<tr(.*?)>` / `<th(.*?)>` lack a word boundary, so `<thead>` becomes a header cell `! ead |` and `<track>` becomes a row. Fix: use `<tr\b([^>]*)>`, and drop `</?(thead|tbody|tfoot)>`.
-- `authority_control.rs:51, 62-63`: the CQL `local.names = {key}` isn't quoted, so multi-word names break. There is no `error_for_status()`, so VIAF errors come back as 200.
 - `add_information.rs:186, 200`: `imageinfo[0].user` is the *latest* uploader, so re-uploaders are named as `{{self}}` author.
-- `multidesc.rs:505-516` (`normalize_image`) and `wiki2playlist.rs:106, 147` don't uppercase the first letter, so lookups for `foo.jpg` miss.
-- `multidesc.rs:96`: the hand-written JS string escaping misses `\r` and U+2028, which produce a syntax error. Fix: `serde_json::to_string(&page.output)`.
-- `catnap.rs:140-145`: the ignore list isn't normalised (`living people` vs `Living_people`, `Category:` prefix kept). Line 153 `let _ = page_index;` is dead code.
-- `commonsapi.rs:699-705`: a hand-written XML escape that doesn't strip XML-invalid control characters, so the output can be malformed. Use `wikimisc::escape::xml` (and strip control characters).
-- `not_in_the_other_language.rs:408`: PagePile output is cut at `MAX_OUTPUT` silently.
-- `oauth_uploader.rs:314`: `upload_name` keeps `?query` / `#fragment` from the source URL in the file name.
-- `wiki_todo.rs:216-231`: counts capped at 500 (external links, images, …) are shown as exact numbers. Use `count_item_with_more` for all of them.
-- `wiki_todo.rs:151-162`: in random mode, a `BadRequest` from `analyze` (e.g. the page was deleted in between) aborts the loop instead of trying the next title.
-- `terminator/mod.rs:345`: "Next" is always shown, even when results < `max_results` and in game mode.
-- `mediawiki.rs:38-54` (`page_contents`): ignores `continue`. If the result size limit is hit, the later pages are silently treated as missing. Fix: follow `continue`, or at least warn.
 
 ### Core / jobs
-- `src/main.rs:44-66`: the restart `failures` counter is never reset, so 5 transient errors spread over weeks end the process. Fix: count failures within a time window.
 - `src/jobs/mod.rs:76`: a ToolsDB connection is opened for every job, including ones that don't use it (`MostWanted`, `TerminatorRefresh`, `BuggregatorUpdate`). Those jobs fail when ToolsDB is down, and long jobs hold an idle connection. `DashboardAlerts` and `Monitor` open a second connection anyway.
-- `terminator/update.rs:253-291`: nothing prevents two refresh runs at once. The second run's `DROP TABLE top_candidates_build` wipes the first one's table. Fix: `GET_LOCK('terminator_refresh', 0)`.
 
 ## P3 — Performance
 
