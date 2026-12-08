@@ -28,25 +28,18 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 ### Tools
 - `add_information.rs:186, 200`: `imageinfo[0].user` is the *latest* uploader, so re-uploaders are named as `{{self}}` author.
 
-### Core / jobs
-- `src/jobs/mod.rs:76`: a ToolsDB connection is opened for every job, including ones that don't use it (`MostWanted`, `TerminatorRefresh`, `BuggregatorUpdate`). Those jobs fail when ToolsDB is down, and long jobs hold an idle connection. `DashboardAlerts` and `Monitor` open a second connection anyway.
-
 ## P3 — Performance
 
 ### Algorithmic / N+1
 - `file_siblings.rs:238-244`: 2 queries per category, up to 200 categories, so up to 400 round trips. Fix: batch with `UNION ALL`, or lower `MAX_CATEGORIES`.
 - `commonsapi.rs:95-101, 193-251`: 1 `imageinfo` request + 1 `wbgetentities` request per image (up to 50 each). Both APIs accept 50 titles or ids per call.
-- `terminator/mod.rs:692-728` (`entity_info`): up to 20 sequential `wbgetentities` calls, and the warning drops the error.
 - `terminator/query.rs:108, 115`: `SHOW TABLES LIKE` and a probe `SELECT 1` before every query. Fix: run the query, and map MySQL error 1146 to the note.
 - `buggregator/update/mod.rs:360-410` (`ToolMatcher::find`): one regex per tool for each text. Fix: a single `RegexSet` or Aho-Corasick pass.
 
 ### Repeated work that should be cached or skipped
 - `terminator/mod.rs:299, 386-394`: every page render makes an OAuth `userinfo` call. Fix: store the username in the private cookie at login.
 - `terminator/query.rs:141-156`: with `present` set, each request (game mode and every Next/Prev page included) loads 5,000 rows and runs 5 WDQS queries, with retries and backoff of up to minutes. Fix: sample before the check in game mode, cache per parameter set, and use fewer retries for interactive requests.
-- `wiki_todo.rs:140, 190-195`: the Meta config is fetched and parsed, and its regex compiled, on every request. Cache it per language (`TimedMap`), as spacer and commonsapi do.
-- `makeref.rs:284-302` / `templator.rs:175-191`: same problem. A shared cached `meta_config(prefix, lang)` fixes both, and removes the duplication.
 - `random_out_of_sight.rs:93-100`: `ORDER BY RAND()` over the full set on every request.
-- `public/buggregator/*.js`: every API call hits `./api.php` and pays a 308 redirect. Call `./api/` directly; keep the OAuth callback on `api.php`.
 
 ### Sequential I/O that should be concurrent (bounded)
 - `forest4trees.rs:90-108` (up to 60 wikis, can hit the 300 s timeout), `multidesc.rs:189-207` (up to 100 calls), `deep_out_of_sight.rs:240-248` (up to 100 calls), `wiki2playlist` imageinfo batches.
@@ -60,9 +53,8 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 1. **Numeric parameters**: `opt.as_deref().and_then(|s| s.trim().parse().ok()).unwrap_or(D).clamp(..)` appears about 27 times across about 21 tool files, plus local helpers (`missingtopics::number`, `random_out_of_sight::number`, `Request::number` in two files, `parse_start` / `parse_limit` / `parse_depth`, …). Fix: one `web::params::bounded(opt, default, range)` helper, or a serde `deserialize_with`. This would also fix the overflow and huge-offset issues above in one place.
 2. **Checkbox parameters**: the `php_bool` logic is rewritten by hand in `add_information`, `artniw`, `file_siblings` (`flag()`), `newpages` (3×), `shortpages` and `missingtopics`. Use `#[serde(deserialize_with = "php_bool")]` with `bool` fields.
 3. **Wiki selection**: `Wiki::new(&request.language, &request.project)` is repeated in many tools, and `wiki_and_project`, `effective_project` and `interwiki::project` normalise it differently. Fix: a `#[serde(flatten)] WikiChoice` with `.wiki()`.
-4. **Category and file titles**: the `category_db_title` helper from P2. `file_siblings::file_title` and `filedupes::normalize_file` are identical, and the lists of File namespace aliases differ between `add_information`, `commonsapi`, `icommons` and `wiki2playlist`.
+4. **File titles**: `file_siblings::file_title` and `filedupes::normalize_file` are identical, and the lists of File namespace aliases differ between `add_information`, `commonsapi`, `icommons` and `wiki2playlist`.
 5. **Bounded concurrency** is written three different ways (an `in_flight` loop in `map2wp.rs:228-258`, a `JoinSet` per chunk in `metronom.rs` and `wp_data_url.rs`, and none at all in `new_page_linker`). Add one helper (`futures::stream::buffer_unordered`, which needs the `futures` crate, or `JoinSet` + `Semaphore`) and use it for the P3 concurrency items.
-6. **MediaWiki timestamps**: `mw_timestamp()` / `now_mw()` (see the filedupes item in P2).
 
 ### Near-duplicate modules
 - `newpages.rs` and `shortpages.rs`: same request fields, namespace parsing, `namespace_condition` SQL and pager URL builder. Extract a shared module, as `sighting.rs` does for the sighting tools.
@@ -74,13 +66,10 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 
 ### Types ("parse, don't validate")
 - `config.rs:30`: `public_url: String` is concatenated into URLs, so a trailing slash or a typo only shows up at runtime. Deserialize it as `url::Url`, or check it at load time.
-- `jobs/mod.rs:48, 90-93`: `IssueStatus { status: String }` is checked by hand. Use a `clap::ValueEnum`.
 - `terminator/update.rs:41, 94-100`: `TYPES: &[&str]` duplicates the `SearchType` enum as strings, and an unknown string silently falls through to `sites`.
 - `terminator/mod.rs:238-242, 581-587`: `LabelGroup.languages` is stored as a pre-joined string and split again for lookups. Keep a `Vec`.
 - `terminator/mod.rs:107-139`: one `Request` struct with 17 mostly optional fields serves search, OAuth, edit and the API. Split it into `SearchRequest` and `EditRequest`.
 - `wiki_todo.rs:207-325, 486-633`: `analyze` is about 120 lines, and the `check_*` functions take 7–12 parameters (`#[allow(clippy::too_many_arguments)]`). Bundle them into an `Article` struct.
 
 ### Minor
-- `terminator/update.rs:268-274`: builds throwaway `Item`s with empty sets just to call `insert_batch`.
-- `terminator/query.rs:295, 322`: clones the cached `Vec`s (about 500 language pairs) on every call. Return the `Arc`.
 - `buggregator/dedupe.rs:221-263`: collapsing duplicates throws away the duplicate's manually set tool and priority. This is a one-off tool that has already been run, so it only matters if it is run again.
