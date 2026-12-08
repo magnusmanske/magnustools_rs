@@ -56,7 +56,6 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 - Small copies: `text_or` and `category_title` (`not_in_the_other_language` / `usualsuspects`); the sort "by count descending, then title" written 8 times; `wiki2playlist::display_title` shadows `replicas::display_title`; whitespace collapsing (`makeref`, `multidesc`, while `map2wp::collapse_whitespace` exists); query strings built by hand with `percent_encode` in `newpages`, `shortpages` and `no_information`.
 
 ### Types ("parse, don't validate")
-- `terminator/mod.rs:238-242, 581-587`: `LabelGroup.languages` is stored as a pre-joined string and split again for lookups. Keep a `Vec`.
 - `terminator/mod.rs:107-139`: one `Request` struct with 17 mostly optional fields serves search, OAuth, edit and the API. Split it into `SearchRequest` and `EditRequest`.
 - `wiki_todo.rs:207-325, 486-633`: `analyze` is about 120 lines, and the `check_*` functions take 7–12 parameters (`#[allow(clippy::too_many_arguments)]`). Bundle them into an `Article` struct.
 
