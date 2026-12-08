@@ -42,7 +42,7 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 
 ### Shared helpers that would remove most duplication
 1. **Numeric parameters**: `opt.as_deref().and_then(|s| s.trim().parse().ok()).unwrap_or(D).clamp(..)` appears about 27 times across about 21 tool files, plus local helpers (`missingtopics::number`, `random_out_of_sight::number`, `Request::number` in two files, `parse_start` / `parse_limit` / `parse_depth`, …). Fix: one `web::params::bounded(opt, default, range)` helper, or a serde `deserialize_with`. This would also fix the overflow and huge-offset issues above in one place.
-2. **Checkbox parameters**: the `php_bool` logic is rewritten by hand in `add_information`, `artniw`, `file_siblings` (`flag()`), `newpages` (3×), `shortpages` and `missingtopics`. Use `#[serde(deserialize_with = "php_bool")]` with `bool` fields.
+2. **Checkbox parameters**: the `php_bool` logic is rewritten by hand in `add_information`, `artniw`, `file_siblings` (`flag()`) and `missingtopics`. Use `#[serde(deserialize_with = "php_bool")]` with `bool` fields.
 3. **Wiki selection**: `Wiki::new(&request.language, &request.project)` is repeated in many tools, and `wiki_and_project`, `effective_project` and `interwiki::project` normalise it differently. Fix: a `#[serde(flatten)] WikiChoice` with `.wiki()`.
 4. **File namespace aliases** differ between `add_information`, `commonsapi`, `icommons` and `wiki2playlist`.
 5. **Bounded concurrency** is written three different ways (an `in_flight` loop in `map2wp.rs:228-258`, a `JoinSet` per chunk in `metronom.rs` and `wp_data_url.rs`). Add one helper (`futures::stream::buffer_unordered`, which needs the `futures` crate, or `JoinSet` + `Semaphore`) and use it for the P3 concurrency items.
