@@ -87,7 +87,7 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     Params(request): Params<Request>,
 ) -> Result<Html<String>, AppError> {
-    let depth = request.depth.as_deref().and_then(|d| d.trim().parse().ok()).unwrap_or(0).min(MAX_DEPTH);
+    let depth = crate::web::bounded(request.depth.as_deref(), 0, 0, MAX_DEPTH);
     // Without a submitted form, the box starts ticked.
     let hide_unwanted = request.doit.is_none() || request.hidezero.is_some();
     let results = match request.category.trim().is_empty() {

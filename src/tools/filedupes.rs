@@ -52,13 +52,8 @@ impl Request {
 
     fn paging(&self) -> Paging {
         Paging {
-            limit: self
-                .limit
-                .as_deref()
-                .and_then(|n| n.trim().parse().ok())
-                .unwrap_or(DEFAULT_LIMIT)
-                .clamp(1, MAX_LIMIT),
-            offset: self.offset.as_deref().and_then(|n| n.trim().parse().ok()).unwrap_or(1).max(1),
+            limit: crate::web::bounded(self.limit.as_deref(), DEFAULT_LIMIT, 1, MAX_LIMIT),
+            offset: crate::web::bounded(self.offset.as_deref(), 1, 1, usize::MAX),
             startat: self.startat(),
         }
     }

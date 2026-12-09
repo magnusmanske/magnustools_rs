@@ -90,9 +90,8 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     Params(request): Params<Request>,
 ) -> Result<Response, AppError> {
-    let depth = request.depth.as_deref().and_then(|d| d.trim().parse().ok()).unwrap_or(DEFAULT_DEPTH).min(MAX_DEPTH);
-    let limit =
-        request.limit.as_deref().and_then(|l| l.trim().parse().ok()).unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let depth = crate::web::bounded(request.depth.as_deref(), DEFAULT_DEPTH, 0, MAX_DEPTH);
+    let limit = crate::web::bounded(request.limit.as_deref(), DEFAULT_LIMIT, 1, MAX_LIMIT);
     let mut page = Page { title: "Can I haz files?", request: &request, depth, limit, results: None, error: None };
     let category = request.category.trim();
     if category.is_empty() || request.doit.is_none() {

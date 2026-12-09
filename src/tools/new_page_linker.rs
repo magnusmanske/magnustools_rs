@@ -27,7 +27,7 @@ pub struct Request {
 
 impl Request {
     fn number(&self) -> usize {
-        self.number.as_deref().and_then(|n| n.trim().parse().ok()).unwrap_or(DEFAULT_NUMBER).clamp(1, MAX_NUMBER)
+        crate::web::bounded(self.number.as_deref(), DEFAULT_NUMBER, 1, MAX_NUMBER)
     }
 }
 

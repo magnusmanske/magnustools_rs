@@ -62,9 +62,8 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     Params(request): Params<Request>,
 ) -> Result<Html<String>, AppError> {
-    let depth = request.d.as_deref().and_then(|d| d.trim().parse().ok()).unwrap_or(DEFAULT_DEPTH).clamp(1, MAX_DEPTH);
-    let limit =
-        request.limit.as_deref().and_then(|l| l.trim().parse().ok()).unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let depth = crate::web::bounded(request.d.as_deref(), DEFAULT_DEPTH, 1, MAX_DEPTH);
+    let limit = crate::web::bounded(request.limit.as_deref(), DEFAULT_LIMIT, 1, MAX_LIMIT);
     let results = match (request.pcategory.trim().is_empty(), request.tpcategory.trim().is_empty()) {
         (false, false) => Some(results(&state, &request, depth, limit).await?),
         _ => None,

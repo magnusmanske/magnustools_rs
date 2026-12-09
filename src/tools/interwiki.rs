@@ -38,7 +38,7 @@ pub fn category_db_title(input: &str, api: &Api) -> String {
 
 /// The category depth, as the form offers it.
 pub fn depth(value: Option<&str>) -> u32 {
-    value.and_then(|d| d.trim().parse().ok()).unwrap_or(1).clamp(1, MAX_DEPTH)
+    crate::web::bounded(value, 1, 1, MAX_DEPTH)
 }
 
 /// The pages of `namespace` in a category tree; `None` if no category was

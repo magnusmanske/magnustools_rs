@@ -61,7 +61,7 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     Params(request): Params<Request>,
 ) -> Result<Html<String>, AppError> {
-    let depth = request.depth.as_deref().and_then(|d| d.trim().parse().ok()).unwrap_or(DEFAULT_DEPTH).min(MAX_DEPTH);
+    let depth = crate::web::bounded(request.depth.as_deref(), DEFAULT_DEPTH, 0, MAX_DEPTH);
     let category = request.category.trim();
     let projects = request.projects.trim();
     let results = match category.is_empty() {

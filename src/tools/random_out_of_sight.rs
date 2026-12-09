@@ -114,7 +114,7 @@ async fn results(state: &AppState, wiki: &Wiki, out: u64, limit: u64) -> Result<
 
 /// A form number, clamped to `min..=max`; invalid input falls back.
 fn number(value: Option<&str>, default: u64, min: u64, max: u64) -> u64 {
-    value.and_then(|value| value.trim().parse().ok()).unwrap_or(default).clamp(min, max)
+    crate::web::bounded(value, default, min, max)
 }
 
 #[cfg(test)]

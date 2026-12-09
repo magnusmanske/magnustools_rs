@@ -46,7 +46,7 @@ struct Page {
 pub async fn handler(Params(request): Params<Request>) -> Result<Html<String>, AppError> {
     let submitted = !request.html.trim().is_empty();
     let options = Options {
-        dashes: request.dashes.and_then(|d| d.trim().parse().ok()).unwrap_or(1).clamp(1, MAX_DASHES),
+        dashes: crate::web::bounded(request.dashes.as_deref(), 1, 1, MAX_DASHES),
         oneline: request.oneline.is_some_and(|o| o != "0" && !o.is_empty()),
         escape: request.escape.is_some() || !submitted,
         other_html: request.otherhtml.is_some() || !submitted,

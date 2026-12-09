@@ -81,17 +81,16 @@ fn category_title(input: &str) -> String {
 }
 
 fn parse_start(value: Option<&str>) -> usize {
-    // There are never more rows than `MAX_OUTPUT`, so a larger start is clamped
-    // both to avoid scanning and to keep `start + limit` from overflowing.
-    value.and_then(|value| value.trim().parse().ok()).unwrap_or(0).min(MAX_OUTPUT)
+    // There are never more rows than `MAX_OUTPUT`, so a larger start is clamped.
+    crate::web::bounded(value, 0, 0, MAX_OUTPUT)
 }
 
 fn parse_limit(value: Option<&str>) -> usize {
-    value.and_then(|value| value.trim().parse().ok()).unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
+    crate::web::bounded(value, DEFAULT_LIMIT, 1, MAX_LIMIT)
 }
 
 fn parse_depth(value: Option<&str>) -> u32 {
-    value.and_then(|value| value.trim().parse().ok()).unwrap_or(DEFAULT_DEPTH).min(MAX_DEPTH)
+    crate::web::bounded(value, DEFAULT_DEPTH, 0, MAX_DEPTH)
 }
 
 #[derive(Debug, Deserialize)]

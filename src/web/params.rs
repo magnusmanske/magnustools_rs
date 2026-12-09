@@ -52,6 +52,15 @@ pub fn query_string(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
+/// A numeric request parameter: `value` parsed, clamped to `min..=max`, or
+/// `default` when it is absent or not a number.
+pub fn bounded<T>(value: Option<&str>, default: T, min: T, max: T) -> T
+where
+    T: std::str::FromStr + Ord + Copy,
+{
+    value.and_then(|value| value.trim().parse().ok()).unwrap_or(default).clamp(min, max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,6 +85,15 @@ mod tests {
         let p: P = merge("", b"").unwrap();
         assert_eq!(p, P { text: String::new(), depth: None, doit: None });
         assert!(merge::<P>("depth=deep", b"").is_err());
+    }
+
+    #[test]
+    fn numeric_parameters_are_bounded() {
+        assert_eq!(bounded::<u32>(None, 5, 1, 10), 5);
+        assert_eq!(bounded(Some(" 7 "), 5, 1, 10), 7);
+        assert_eq!(bounded(Some("0"), 5u32, 1, 10), 1);
+        assert_eq!(bounded(Some("99"), 5u32, 1, 10), 10);
+        assert_eq!(bounded(Some("deep"), 5u32, 1, 10), 5);
     }
 
     #[derive(Debug, Deserialize, PartialEq)]

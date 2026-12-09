@@ -20,7 +20,7 @@ const CHUNK: usize = 5_000;
 
 /// The category depth, with the old tools' default; invalid input falls back.
 pub(super) fn depth(value: Option<&str>, default: u32) -> u32 {
-    value.and_then(|value| value.trim().parse().ok()).unwrap_or(default).min(MAX_DEPTH)
+    crate::web::bounded(value, default, 0, MAX_DEPTH)
 }
 
 pub(super) fn is_rss(mode: Option<&str>) -> bool {

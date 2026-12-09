@@ -32,7 +32,7 @@ pub struct Request {
 
 impl Request {
     fn min_group(&self) -> usize {
-        self.min_group.as_deref().and_then(|n| n.trim().parse().ok()).unwrap_or(DEFAULT_MIN_GROUP).max(1)
+        crate::web::bounded(self.min_group.as_deref(), DEFAULT_MIN_GROUP, 1, usize::MAX)
     }
 }
 

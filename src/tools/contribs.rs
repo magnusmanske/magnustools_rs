@@ -70,8 +70,7 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     Params(request): Params<Request>,
 ) -> Result<Html<String>, AppError> {
-    let limit =
-        request.limit.as_deref().and_then(|l| l.trim().parse().ok()).unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let limit = crate::web::bounded(request.limit.as_deref(), DEFAULT_LIMIT, 1, MAX_LIMIT);
     let oldest_first = request.order.eq_ignore_ascii_case("ASC");
     let results = match users(&request.users).is_empty() {
         true => None,

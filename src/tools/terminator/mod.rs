@@ -162,15 +162,11 @@ pub struct EditRequest {
 
 impl SearchRequest {
     fn max_results(&self) -> usize {
-        self.max_results
-            .as_deref()
-            .and_then(|n| n.trim().parse().ok())
-            .unwrap_or(DEFAULT_MAX_RESULTS)
-            .clamp(1, MAX_RESULTS)
+        crate::web::bounded(self.max_results.as_deref(), DEFAULT_MAX_RESULTS, 1, MAX_RESULTS)
     }
 
     fn offset(&self) -> usize {
-        self.offset.as_deref().and_then(|n| n.trim().parse().ok()).unwrap_or(0).min(MAX_OFFSET)
+        crate::web::bounded(self.offset.as_deref(), 0, 0, MAX_OFFSET)
     }
 
     fn search_type(&self) -> SearchType {

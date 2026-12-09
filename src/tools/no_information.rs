@@ -108,7 +108,7 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     Params(request): Params<Request>,
 ) -> Result<Html<String>, AppError> {
-    let max = request.max.as_deref().and_then(|m| m.trim().parse().ok()).unwrap_or(DEFAULT_MAX).clamp(1, MAX_MAX);
+    let max = crate::web::bounded(request.max.as_deref(), DEFAULT_MAX, 1, MAX_MAX);
     let user = display_title(&db_title(&request.user));
     let start = match &request.after {
         Some(after) => Start::After(db_title(after)),

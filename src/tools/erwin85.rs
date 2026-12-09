@@ -7,11 +7,11 @@ pub const MAX_LIMIT: u64 = 500;
 pub const MAX_OFFSET: u64 = 1_000_000;
 
 pub fn limit(value: Option<&str>) -> u64 {
-    value.and_then(|value| value.trim().parse().ok()).unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
+    crate::web::bounded(value, DEFAULT_LIMIT, 1, MAX_LIMIT)
 }
 
 pub fn offset(value: Option<&str>) -> u64 {
-    value.and_then(|value| value.trim().parse().ok()).unwrap_or(0).min(MAX_OFFSET)
+    crate::web::bounded(value, 0, 0, MAX_OFFSET)
 }
 
 /// A namespace ID; empty means the main namespace, `-1` all of them.

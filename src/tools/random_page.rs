@@ -46,7 +46,7 @@ struct Page<'a> {
 }
 
 fn depth(d: &Option<String>) -> u32 {
-    d.as_deref().and_then(|d| d.trim().parse().ok()).unwrap_or(DEFAULT_DEPTH).min(MAX_DEPTH)
+    crate::web::bounded(d.as_deref(), DEFAULT_DEPTH, 0, MAX_DEPTH)
 }
 
 pub async fn article(
