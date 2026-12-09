@@ -8,6 +8,7 @@ repository = "https://github.com/magnusmanske/magnustools_rs"
 authors = ["Magnus Manske <magnusmanske@googlemail.com>"]
 
 [dependencies]
+ammonia = "4.2.6"
 anyhow = "1"
 askama = "0.16"
 axum = "0.8"

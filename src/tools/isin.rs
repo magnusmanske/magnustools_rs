@@ -117,7 +117,7 @@ pub async fn handler(
     let template = crate::tools::config_page::cached(&state, &wiki, CONFIG_PAGE).await?;
     match template.as_deref() {
         Some(html) => {
-            page.links_html = Some(fill_in(html, &isin));
+            page.links_html = Some(crate::tools::config_page::sanitize(&fill_in(html, &isin)));
             page.config_url = Some(wiki.page_url(CONFIG_PAGE));
         }
         None => page.error = Some(format!("{wiki} has no {CONFIG_PAGE}.")),

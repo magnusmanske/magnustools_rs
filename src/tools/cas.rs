@@ -80,7 +80,9 @@ pub async fn handler(
                 let wiki = Wiki::from_params(&request.language, &request.project)?;
                 let template = crate::tools::config_page::cached(&state, &wiki, TEMPLATE).await?;
                 match template.as_deref() {
-                    Some(html) => page.links_html = Some(fill_in(html, &cas, &page.name)),
+                    Some(html) => {
+                        page.links_html = Some(crate::tools::config_page::sanitize(&fill_in(html, &cas, &page.name)))
+                    }
                     None => page.error = Some(format!("{wiki} has no {TEMPLATE}.")),
                 }
             }
@@ -115,5 +117,15 @@ mod tests {
             fill_in(html, &cas, "Form\"aldehyde"),
             r#"<a href="https://x.org/?a=50-00-0&b=000050000&t=Form%22aldehyde">x</a>"#
         );
+    }
+
+    #[test]
+    fn filled_links_survive_sanitizing() {
+        let html = r#"<a href="https://x.org/?a={cas}&t={title}">x</a><script>bad()</script>"#;
+        let cas = Cas::parse("50-00-0").unwrap();
+        let clean = crate::tools::config_page::sanitize(&fill_in(html, &cas, "Form\"aldehyde"));
+        assert!(clean.contains("https://x.org/?a=50-00-0"), "{clean}");
+        assert!(clean.contains("t=Form%22aldehyde"), "{clean}");
+        assert!(!clean.contains("bad()"), "{clean}");
     }
 }
