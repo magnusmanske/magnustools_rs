@@ -18,6 +18,15 @@ const DEFAULT_OUT: u64 = 20;
 const MAX_OUT: u64 = 100;
 const DEFAULT_LIMIT: u64 = 5;
 const MAX_LIMIT: u64 = 100_000;
+/// The pending pages whose change is within the size bounds; the random start
+/// is appended to walk the indexed `page_random` values.
+const PENDING_PAGES_SQL: &str = "SELECT p.page_title, p.page_len, r.rev_len, fp.fp_stable
+     FROM page p
+     JOIN flaggedpages fp ON fp.fp_page_id=p.page_id
+     JOIN revision r ON r.rev_id=fp.fp_stable
+     WHERE p.page_namespace=0 AND p.page_latest<>fp.fp_stable
+       AND (CAST(p.page_len AS SIGNED) - CAST(r.rev_len AS SIGNED)) BETWEEN ? AND ?
+       AND p.page_random ";
 
 #[derive(Debug, Deserialize)]
 #[serde(default)]
@@ -90,17 +99,24 @@ pub async fn handler(
 
 async fn results(state: &AppState, wiki: &Wiki, out: u64, limit: u64) -> Result<Results, AppError> {
     let mut conn = state.replicas.conn(wiki, &["page", "flaggedpages", "revision"]).await?;
-    let sql = "SELECT p.page_title, p.page_len, r.rev_len, fp.fp_stable
-         FROM page p
-         JOIN flaggedpages fp ON fp.fp_page_id=p.page_id
-         JOIN revision r ON r.rev_id=fp.fp_stable
-         WHERE p.page_namespace=0 AND p.page_latest<>fp.fp_stable
-           AND (CAST(p.page_len AS SIGNED) - CAST(r.rev_len AS SIGNED)) BETWEEN ? AND ?
-         ORDER BY RAND()
-         LIMIT ?";
     let limit = limit as i64;
-    let rows: Vec<(String, u64, Option<u64>, u64)> =
-        conn.exec(sql, (-limit, limit, out)).await.map_err(anyhow::Error::from)?;
+    // Start at a random point in the indexed `page_random` order and walk
+    // forward; wrap once for the rows before it. This avoids sorting every
+    // pending page with RAND(). The selection is slightly biased toward the
+    // pages after a large gap in `page_random`, as with Special:Random.
+    let start = rand::random::<f64>();
+    let mut rows: Vec<(String, u64, Option<u64>, u64)> = conn
+        .exec(format!("{PENDING_PAGES_SQL}>= ? ORDER BY p.page_random LIMIT ?"), (-limit, limit, start, out))
+        .await
+        .map_err(anyhow::Error::from)?;
+    if (rows.len() as u64) < out {
+        let rest = out - rows.len() as u64;
+        let more: Vec<(String, u64, Option<u64>, u64)> = conn
+            .exec(format!("{PENDING_PAGES_SQL}< ? ORDER BY p.page_random LIMIT ?"), (-limit, limit, start, rest))
+            .await
+            .map_err(anyhow::Error::from)?;
+        rows.extend(more);
+    }
     let pages = rows
         .into_iter()
         .map(|(title, page_len, rev_len, stable)| PageRow {
