@@ -24,7 +24,7 @@ use crate::regex;
 use crate::state::AppState;
 use anyhow::Result;
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc};
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 use wikimisc::mysql_async::Conn;
@@ -380,8 +380,10 @@ fn url_token(url: &str) -> Option<String> {
 
 /// Recognises tools by name in a text: when exactly one (unambiguous) tool name occurs.
 struct ToolMatcher {
-    matchers: Vec<(Regex, u64)>,
-    strict_matchers: Vec<(Regex, u64)>,
+    matchers: RegexSet,
+    matcher_ids: Vec<u64>,
+    strict_matchers: RegexSet,
+    strict_ids: Vec<u64>,
     urls: Vec<(String, u64)>,
     ids: BTreeMap<String, u64>,
 }
@@ -396,7 +398,9 @@ impl ToolMatcher {
             by_name.entry(name.replace('_', " ").to_lowercase().trim().to_string()).or_default().push(*id);
         }
         let mut matchers = vec![];
+        let mut matcher_ids = vec![];
         let mut strict_matchers = vec![];
+        let mut strict_ids = vec![];
         for (name, tool_ids) in by_name {
             if tool_ids.len() != 1 || name.is_empty() || IGNORE_TOOL_NAMES.contains(&name.as_str()) {
                 continue;
@@ -404,19 +408,26 @@ impl ToolMatcher {
             let Some(id) = tool_ids.first().copied() else { continue };
             // Word-ish boundaries, not `\b`: tool names may start or end with
             // punctuation (`what else?`), where `\b` never matches.
-            let Ok(re) = Regex::new(&format!(r"(?i)(?:^|\W){}(?:\W|$)", regex::escape(&name))) else { continue };
-            if active_ids.contains(&id) && !GENERIC_TOOL_NAMES.contains(&name.as_str()) {
-                strict_matchers.push((re.clone(), id));
+            let pattern = format!(r"(?i)(?:^|\W){}(?:\W|$)", regex::escape(&name));
+            if Regex::new(&pattern).is_err() {
+                continue;
             }
-            matchers.push((re, id));
+            if active_ids.contains(&id) && !GENERIC_TOOL_NAMES.contains(&name.as_str()) {
+                strict_matchers.push(pattern.clone());
+                strict_ids.push(id);
+            }
+            matchers.push(pattern);
+            matcher_ids.push(id);
             ids.insert(name, id);
         }
+        let matchers = RegexSet::new(matchers)?;
+        let strict_matchers = RegexSet::new(strict_matchers)?;
         let urls = tools
             .iter()
             .filter(|(.., active)| *active)
             .filter_map(|(id, _, url, _)| url_token(url).map(|token| (token, *id)))
             .collect();
-        Ok(Self { matchers, strict_matchers, urls, ids })
+        Ok(Self { matchers, matcher_ids, strict_matchers, strict_ids, urls, ids })
     }
 
     fn find(&self, text: &str) -> Option<u64> {
@@ -426,9 +437,10 @@ impl ToolMatcher {
     fn find_excluding(&self, text: &str, exclude: Option<u64>) -> Option<u64> {
         let found: HashSet<u64> = self
             .matchers
+            .matches(text)
             .iter()
-            .filter(|(re, id)| Some(*id) != exclude && re.is_match(text))
-            .map(|(_, id)| *id)
+            .map(|index| self.matcher_ids[index])
+            .filter(|id| Some(*id) != exclude)
             .collect();
         (found.len() == 1).then(|| found.into_iter().next()).flatten()
     }
@@ -441,7 +453,7 @@ impl ToolMatcher {
             return Some(id);
         }
         let mut found: HashSet<u64> =
-            self.strict_matchers.iter().filter(|(re, _)| re.is_match(text)).map(|(_, id)| *id).collect();
+            self.strict_matchers.matches(text).iter().map(|index| self.strict_ids[index]).collect();
         // The bot account's aliases ("Mix'n'match", "mixnmatch", …) are the
         // spellings people actually use.
         for (name, aliases) in BOT_INVOKERS {
@@ -615,23 +627,30 @@ mod tests {
         assert_eq!(db_url(&format!("https://x.org/{}", "ä".repeat(300))).chars().count(), 255);
     }
 
+    fn matcher_set(entries: &[(&str, u64)]) -> (RegexSet, Vec<u64>) {
+        let patterns: Vec<&str> = entries.iter().map(|(pattern, _)| *pattern).collect();
+        (RegexSet::new(patterns).unwrap(), entries.iter().map(|(_, id)| *id).collect())
+    }
+
     #[test]
     fn tool_names() {
-        let matcher = ToolMatcher {
-            matchers: vec![(regex(r"(?i)\bpetscan\b"), 1), (regex(r"(?i)\breasonator\b"), 2)],
-            strict_matchers: vec![],
-            urls: vec![],
-            ids: BTreeMap::new(),
-        };
+        let (matchers, matcher_ids) = matcher_set(&[(r"(?i)\bpetscan\b", 1), (r"(?i)\breasonator\b", 2)]);
+        let (strict_matchers, strict_ids) = matcher_set(&[]);
+        let matcher =
+            ToolMatcher { matchers, matcher_ids, strict_matchers, strict_ids, urls: vec![], ids: BTreeMap::new() };
         assert_eq!(matcher.find_excluding("PetScan is slow", None), Some(1));
         assert_eq!(matcher.find_excluding("PetScan and Reasonator", None), None);
         assert_eq!(matcher.find_excluding("petscanning", None), None);
     }
 
     fn invoker_matcher() -> ToolMatcher {
+        let (matchers, matcher_ids) = matcher_set(&[(r"(?i)\bpetscan\b", 1)]);
+        let (strict_matchers, strict_ids) = matcher_set(&[]);
         ToolMatcher {
-            matchers: vec![(regex(r"(?i)\bpetscan\b"), 1)],
-            strict_matchers: vec![],
+            matchers,
+            matcher_ids,
+            strict_matchers,
+            strict_ids,
             urls: vec![],
             ids: BTreeMap::from([("mix-n-match".to_string(), 195), ("sourcemd".to_string(), 220)]),
         }
@@ -658,9 +677,13 @@ mod tests {
 
     #[test]
     fn strict_matches_urls_and_skips_generic_names() {
+        let (matchers, matcher_ids) = matcher_set(&[]);
+        let (strict_matchers, strict_ids) = matcher_set(&[(r"(?i)\bpetscan\b", 1)]);
         let matcher = ToolMatcher {
-            matchers: vec![],
-            strict_matchers: vec![(regex(r"(?i)\bpetscan\b"), 1)],
+            matchers,
+            matcher_ids,
+            strict_matchers,
+            strict_ids,
             urls: vec![
                 ("magnustools.toolforge.org".to_string(), 161),
                 ("magnustools.toolforge.org/spacer".to_string(), 179),
@@ -674,9 +697,13 @@ mod tests {
 
     #[test]
     fn section_tool_ignores_the_page_tool() {
+        let (matchers, matcher_ids) = matcher_set(&[(r"(?i)\breinheitsgebot\b", 375)]);
+        let (strict_matchers, strict_ids) = matcher_set(&[]);
         let matcher = ToolMatcher {
-            matchers: vec![(regex(r"(?i)\breinheitsgebot\b"), 375)],
-            strict_matchers: vec![],
+            matchers,
+            matcher_ids,
+            strict_matchers,
+            strict_ids,
             urls: vec![],
             ids: BTreeMap::from([("reinheitsgebot".to_string(), 375)]),
         };
