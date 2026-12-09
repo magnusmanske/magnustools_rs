@@ -99,7 +99,10 @@ dashboard's hourly maintenance copies the uses of the
 last complete days into the tool database's usage log, as tool `magnustools`
 with the tool's name as method (`src/buggregator/dashboard/daily_uses.rs`);
 it does the same for wikidata-todo, and for any service that reports
-`tool_uses_total`. The logger itself (`/logger/`) is for the other tools.
+`tool_uses_total`). The logger itself (`/logger/`) is for the other tools; it
+only increments tool/method pairs already in `logging_tools`, so it cannot be
+used to grow that table. New rows are added by the telemetry copy above or by
+hand.
 
 The tools with their own interface keep their files in `public/`, built into
 the binary (`src/web/apps.rs`): the Buggregator front-end, and from

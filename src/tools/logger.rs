@@ -58,14 +58,17 @@ pub fn has_parameters(method: &Method, uri: &axum::http::Uri) -> bool {
     method == Method::POST || uri.query().is_some_and(|q| !q.is_empty())
 }
 
-/// Counts one use, today.
+/// Counts one use, today, for a tool and method the log already knows. New
+/// rows only come from the services' telemetry ([`set_uses`]), so this public
+/// endpoint cannot grow `logging_tools` with arbitrary names.
 async fn log(state: &AppState, use_: &ToolMethod) -> anyhow::Result<()> {
     let today = day_number(Utc::now().date_naive());
     let mut conn = state.tool_db.conn().await?;
-    let tool_id = logging_tool_id(&mut conn, use_, today, None).await?;
     conn.exec_drop(
-        "INSERT INTO logging_uses (logging_tool_id, date, used) VALUES (?, ?, 1) ON DUPLICATE KEY UPDATE used=used+1",
-        (tool_id, today),
+        "INSERT INTO logging_uses (logging_tool_id, date, used)
+         SELECT id, ?, 1 FROM logging_tools WHERE name=? AND method=?
+         ON DUPLICATE KEY UPDATE used=used+1",
+        (today, &use_.tool, &use_.method),
     )
     .await?;
     Ok(())

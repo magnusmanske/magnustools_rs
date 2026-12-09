@@ -5,9 +5,6 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 
 ## P1 — Security and unbounded public requests
 
-### Security
-- `src/tools/logger.rs:62-105`: the public, CORS-`*` endpoint creates `logging_tools` rows for any tool name, so the table can be grown without limit. Fix: accept known tools only.
-
 ### Unbounded work per public request
 - `uploader_distribution.rs:71,79`: uncapped `select_in`/`pages_in_tree` truncate only after loading everything. Fix: use `some_pages_in_tree(.., Some(MAX + 1))`, as `usualsuspects.rs:197` and `redirector.rs:118` already do.
 
