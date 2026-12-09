@@ -37,8 +37,7 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 2. **Bounded concurrency** is written three different ways (an `in_flight` loop in `map2wp.rs:228-258`, a `JoinSet` per chunk in `metronom.rs` and `wp_data_url.rs`). Add one helper (`futures::stream::buffer_unordered`, which needs the `futures` crate, or `JoinSet` + `Semaphore`) and use it for the P3 concurrency items.
 
 ### Near-duplicate modules
-- Buggregator: the "maintainer had the last word" check appears in both `wiki.rs:253` and `tidy.rs:65`.
-- Small copies: `text_or` and `category_title` (`not_in_the_other_language` / `usualsuspects`); the sort "by count descending, then title" written 8 times.
+- Small copies: `text_or` (`not_in_the_other_language` / `usualsuspects`, though one lowercases); the sort "by count descending, then title" written 8 times.
 
 ### Minor
 - `buggregator/dedupe.rs:221-263`: collapsing duplicates throws away the duplicate's manually set tool and priority. This is a one-off tool that has already been run, so it only matters if it is run again.
