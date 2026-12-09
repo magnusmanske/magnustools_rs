@@ -35,6 +35,7 @@ pub mod mediawiki;
 pub mod oauth;
 pub mod public_web;
 pub mod replicas;
+pub mod sort;
 pub mod state;
 pub mod text;
 pub mod tool_db;

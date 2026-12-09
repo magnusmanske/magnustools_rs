@@ -2,6 +2,7 @@
 //! projects. The original drew a chart; a table says the same and more.
 
 use crate::mediawiki;
+use crate::sort::most_first;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render, thousands};
 use crate::wiki::{Wiki, ucfirst};
@@ -78,7 +79,7 @@ async fn results(state: &AppState, user: &str) -> Result<Results, AppError> {
             (edits > 0).then(|| (dbname.to_string(), url.to_string(), edits))
         })
         .collect();
-    merged.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    most_first(&mut merged, |(_, _, edits)| *edits, |(dbname, _, _)| dbname);
     let counts: Vec<u64> = merged.iter().map(|(_, _, edits)| *edits).collect();
     let total: u64 = counts.iter().sum();
     let project_count = counts.len();

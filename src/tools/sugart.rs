@@ -4,6 +4,7 @@
 
 use crate::mediawiki;
 use crate::replicas::select_in;
+use crate::sort::most_first;
 use crate::state::AppState;
 use crate::tools::interwiki::{self, MAX_RESULTS};
 use crate::web::{AppError, Params, render};
@@ -134,7 +135,7 @@ async fn results(
             select_in(&mut conn, &sql, &suffix, &params, candidates).await?
         }
     };
-    rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    most_first(&mut rows, |(count, _)| *count, |(_, title)| title);
     rows.truncate(MAX_RESULTS);
 
     let rows = rows

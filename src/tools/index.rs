@@ -2,6 +2,7 @@
 //! (Formerly `main.html`, written nightly by the buggregator job.)
 
 use crate::cache::TimedCache;
+use crate::sort::most_first;
 use crate::state::AppState;
 use crate::web::{AppError, render, thousands};
 use crate::wiki::ucfirst;
@@ -201,7 +202,7 @@ fn combine(logged: Vec<(u32, u64)>, served: Vec<(u32, f64)>) -> Vec<(u32, Usage)
     }
     let mut usage: Vec<(u32, Usage)> =
         usage.into_iter().filter(|(_, u)| u.total() >= MOST_USED_PER_DAY * USAGE_DAYS).collect();
-    usage.sort_by(|(a, x), (b, y)| y.total().cmp(&x.total()).then(a.cmp(b)));
+    most_first(&mut usage, |(_, record)| record.total(), |(tool, _)| tool);
     usage
 }
 

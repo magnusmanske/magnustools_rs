@@ -5,6 +5,7 @@
 use crate::mediawiki::{self, Api, category_title};
 use crate::regex;
 use crate::replicas::{db_title, display_title, select_in};
+use crate::sort::most_first;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
 use crate::wiki::{COMMONS_PROJECT, DEFAULT_LANGUAGE_DE, DEFAULT_PROJECT, Wiki, wiki_urlencode};
@@ -212,7 +213,7 @@ async fn bad_boys(state: &AppState, wiki: &Wiki, category: &str) -> Result<BadBo
             }
         })
         .collect();
-    uploaders.sort_by(|a, b| b.files.len().cmp(&a.files.len()).then(a.name.cmp(&b.name)));
+    most_first(&mut uploaders, |uploader| uploader.files.len(), |uploader| &uploader.name);
 
     Ok(BadBoys {
         category: display_title(category),

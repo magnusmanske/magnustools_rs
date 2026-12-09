@@ -5,6 +5,7 @@
 
 use crate::mediawiki;
 use crate::replicas::{db_title, display_title, placeholders, select_in};
+use crate::sort::most_first;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render, thousands};
 use crate::wiki::{DEFAULT_LANGUAGE_DE, DEFAULT_PROJECT, Wiki};
@@ -361,7 +362,7 @@ async fn results(state: &AppState, wiki: &Wiki, source: &Source, options: &Optio
 /// Most links first, then by title.
 fn ranked(counts: HashMap<String, u64>) -> Vec<(String, u64)> {
     let mut ranked: Vec<(String, u64)> = counts.into_iter().collect();
-    ranked.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
+    most_first(&mut ranked, |(_, count)| *count, |(title, _)| title);
     ranked
 }
 
@@ -476,7 +477,7 @@ async fn counts_from(
 /// Keep the `limit` titles with the most links.
 fn trim_top(counts: &mut HashMap<String, u64>, limit: usize) {
     let mut ranked: Vec<(String, u64)> = std::mem::take(counts).into_iter().collect();
-    ranked.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
+    most_first(&mut ranked, |(_, count)| *count, |(title, _)| title);
     ranked.truncate(limit);
     *counts = ranked.into_iter().collect();
 }

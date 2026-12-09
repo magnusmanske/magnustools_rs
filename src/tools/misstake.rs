@@ -3,6 +3,7 @@
 
 use crate::mediawiki;
 use crate::replicas::{display_title, select_in};
+use crate::sort::most_first;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render, thousands};
 use crate::wiki::{DEFAULT_LANGUAGE, DEFAULT_PROJECT, Wiki};
@@ -104,7 +105,7 @@ async fn results(state: &AppState, wiki: &Wiki, lines: &[&str]) -> Result<Result
     let red: Vec<String> = targets.into_iter().filter(|t| !existing.contains(t)).collect();
 
     let mut counts: Vec<(String, u64)> = state.replicas.link_counts(wiki, &red, false).await?.into_iter().collect();
-    counts.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
+    most_first(&mut counts, |(_, count)| *count, |(title, _)| title);
     let wanted = counts
         .into_iter()
         .take(MAX_SHOWN)

@@ -6,6 +6,7 @@
 
 use crate::mediawiki;
 use crate::replicas::{db_title, display_title, select_in};
+use crate::sort::most_first;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
 use crate::wiki::{DEFAULT_LANGUAGE_DE, Wiki};
@@ -171,7 +172,7 @@ async fn results(
                 })
                 .filter(|(_, c)| !hide_unwanted || c.links > 0)
                 .collect();
-            found.sort_by(|(_, a), (_, b)| b.links.cmp(&a.links).then_with(|| a.title.cmp(&b.title)));
+            most_first(&mut found, |(_, candidate)| candidate.links, |(_, candidate)| &candidate.title);
             let (existing, missing): (Vec<_>, Vec<_>) = found.into_iter().partition(|(exists, _)| *exists);
             if missing.is_empty() {
                 return None;

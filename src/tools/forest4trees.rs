@@ -5,6 +5,7 @@
 
 use crate::mediawiki;
 use crate::replicas::{display_title, select_in};
+use crate::sort::most_first;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
 use crate::wiki::{DEFAULT_LANGUAGE, Wiki};
@@ -139,7 +140,7 @@ async fn results(state: &Arc<AppState>, wiki: &Wiki, category: &str, depth: u32)
         .into_iter()
         .map(|(title, others)| Missing { url: wiki.page_url(&title), title: display_title(&title), others })
         .collect();
-    missing.sort_by(|a, b| b.others.len().cmp(&a.others.len()).then_with(|| a.title.cmp(&b.title)));
+    most_first(&mut missing, |entry| entry.others.len(), |entry| &entry.title);
     Ok(Results { pages: here_tree.len(), languages: counterpart_count - skipped, missing })
 }
 

@@ -2,6 +2,7 @@
 //! articles, with their numbers of edits, as plain text.
 
 use crate::replicas::{db_title, select_in};
+use crate::sort::most_first;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
 use crate::wiki::{Wiki, default_language, default_project};
@@ -68,7 +69,7 @@ pub async fn handler(
 /// Most edits first; equal counts by name.
 fn authors_list(edits: HashMap<String, u64>) -> String {
     let mut edits: Vec<(String, u64)> = edits.into_iter().collect();
-    edits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    most_first(&mut edits, |(_, count)| *count, |(name, _)| name);
     edits.iter().map(|(author, count)| format!("{author}\t({count} edits)\n")).collect()
 }
 
