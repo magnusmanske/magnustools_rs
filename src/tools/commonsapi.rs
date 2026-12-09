@@ -9,7 +9,7 @@
 //! `format=json` gives the same as JSON (or JSONP, with `callback`).
 
 use crate::cache::TimedCache;
-use crate::mediawiki::{self, strip_namespace};
+use crate::mediawiki::{self, FILE_NAMESPACES, strip_namespace};
 use crate::state::AppState;
 use crate::web::{AppError, Params, jsonp, render};
 use crate::wiki::{Wiki, ucfirst};
@@ -72,7 +72,7 @@ pub async fn handler(
     let images: Vec<String> = request
         .image
         .split('|')
-        .map(|i| strip_namespace(i, &["file", "image"]).unwrap_or(i).trim().replace(' ', "_"))
+        .map(|i| strip_namespace(i, FILE_NAMESPACES).unwrap_or(i).trim().replace(' ', "_"))
         .filter(|i| !i.is_empty())
         .take(MAX_IMAGES)
         .collect();

@@ -3,7 +3,7 @@
 //! categories, and random files or categories; in the original look.
 
 use super::commonsapi;
-use crate::mediawiki::{self, WikiApiError, strip_namespace};
+use crate::mediawiki::{self, FILE_NAMESPACES, WikiApiError, strip_namespace};
 use crate::regex;
 use crate::state::AppState;
 use crate::web::{AppError, Params};
@@ -260,8 +260,7 @@ async fn search_results(http: &reqwest::Client, search: &str) -> anyhow::Result<
 
 async fn description(http: &reqwest::Client, image: &str) -> anyhow::Result<Body> {
     let image = image.trim();
-    let image =
-        ucfirst(strip_namespace(image, &["file", "image"]).unwrap_or(image).replace('_', " ").trim()).into_owned();
+    let image = ucfirst(strip_namespace(image, FILE_NAMESPACES).unwrap_or(image).replace('_', " ").trim()).into_owned();
     let name = display_name(&image);
     let Some(file) = commonsapi::summary(http, &image).await? else {
         return Ok(Body::Description { name, thumb: None, rows: vec![("Commons", "No such file.".to_string())] });

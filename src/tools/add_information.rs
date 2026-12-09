@@ -4,7 +4,7 @@
 //! rewrite is the old tool's guesswork, ported with its rules.
 
 use super::no_information::TEMPLATES;
-use crate::mediawiki::{self, strip_namespace};
+use crate::mediawiki::{self, FILE_NAMESPACES_DE, strip_namespace};
 use crate::regex;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
@@ -123,7 +123,7 @@ pub async fn handler(
     Params(request): Params<Request>,
 ) -> Result<Html<String>, AppError> {
     let image = request.image.trim();
-    let image = strip_namespace(image, &["file", "image", "datei", "bild"]).unwrap_or(image).replace('_', " ");
+    let image = strip_namespace(image, FILE_NAMESPACES_DE).unwrap_or(image).replace('_', " ");
     let edit = match image.is_empty() {
         true => None,
         false => Some(edit(&state, &request, &image).await?),

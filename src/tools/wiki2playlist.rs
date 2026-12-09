@@ -1,7 +1,7 @@
 //! `wiki2playlist.php`: an M3U playlist of the media files listed on a wiki
 //! page (`* File.ogg` lines) or in a category tree.
 
-use crate::mediawiki::{self, strip_namespace};
+use crate::mediawiki::{self, FILE_NAMESPACES_DE, strip_namespace};
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
 use crate::wiki::{Wiki, default_commons_language, default_commons_project, ucfirst, wiki_urlencode};
@@ -21,7 +21,6 @@ const MAX_FILES: usize = 2000;
 const BATCH: usize = 50;
 /// `imageinfo` requests at once.
 const CONCURRENT: usize = 8;
-const FILE_NAMESPACES: &[&str] = &["file", "image", "datei", "bild"];
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -108,7 +107,7 @@ fn listed_files(wikitext: &str) -> Vec<String> {
         .lines()
         .filter_map(|line| line.strip_prefix('*'))
         .map(|item| item.trim_start_matches('*').trim())
-        .map(|item| ucfirst(&strip_namespace(item, FILE_NAMESPACES).unwrap_or(item).replace('_', " ")).into_owned())
+        .map(|item| ucfirst(&strip_namespace(item, FILE_NAMESPACES_DE).unwrap_or(item).replace('_', " ")).into_owned())
         .filter(|item| !item.is_empty())
         .collect()
 }

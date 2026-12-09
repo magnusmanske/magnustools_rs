@@ -56,18 +56,16 @@ pub fn mw_timestamp(iso: &str) -> String {
     }
 }
 
+/// The English file-namespace aliases: `File:` and the legacy `Image:`.
+pub const FILE_NAMESPACES: &[&str] = &["file", "image"];
+/// Also the German aliases, which the German-language tools accept.
+pub const FILE_NAMESPACES_DE: &[&str] = &["file", "image", "datei", "bild"];
+
 /// A file name in database form: without a `File:`/`Image:` prefix, spaces as
 /// underscores, and the first letter in upper case.
 pub fn file_title(input: &str) -> String {
     let input = input.trim();
-    let input = match input.split_once(':') {
-        Some((namespace, rest))
-            if namespace.eq_ignore_ascii_case("file") || namespace.eq_ignore_ascii_case("image") =>
-        {
-            rest
-        }
-        _ => input,
-    };
+    let input = strip_namespace(input, FILE_NAMESPACES).unwrap_or(input);
     crate::wiki::ucfirst(&input.trim().replace(' ', "_")).into_owned()
 }
 
@@ -233,6 +231,14 @@ mod tests {
         assert_eq!(title_key("File:some_name.jpg"), "File:some name.jpg");
         assert_eq!(title_key(" file:Some name.jpg "), "File:Some name.jpg");
         assert_eq!(title_key("some_name"), "Some name");
+    }
+
+    #[test]
+    fn file_titles_drop_the_namespace_alias() {
+        assert_eq!(file_title("File:Some name.jpg"), "Some_name.jpg");
+        assert_eq!(file_title("image:some_name.jpg"), "Some_name.jpg");
+        assert_eq!(file_title("Datei:Bild.jpg"), "Datei:Bild.jpg");
+        assert_eq!(file_title("plain.jpg"), "Plain.jpg");
     }
 
     #[test]
