@@ -121,6 +121,11 @@ const BOT_INVOKERS: &[(&str, &[&str])] = &[
 
 pub(super) static MAINTAINER_SIGNATURE: LazyLock<Regex> = LazyLock::new(|| regex(r"\bMagnus[ _]Manske\b"));
 
+/// Whether the maintainer signed the last line of a wiki thread.
+pub(super) fn maintainer_had_the_last_word(wikitext: &str) -> bool {
+    wikitext.trim().lines().last().is_some_and(|line| MAINTAINER_SIGNATURE.is_match(line))
+}
+
 /// `full` runs every source now (manual runs); the scheduled hourly runs use
 /// the time-based cadence below.
 pub async fn update(state: &AppState, full: bool) -> Result<()> {
@@ -501,6 +506,13 @@ mod tests {
     use super::forge::{Forge, is_issue, iso_time};
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn the_maintainer_signed_last() {
+        assert!(maintainer_had_the_last_word("A reply\n[[User:Magnus_Manske|Magnus]] 12:00, 1 May 2024 (UTC)\n"));
+        assert!(!maintainer_had_the_last_word("[[User:Magnus Manske|Magnus]] 12:00\nA later reply"));
+        assert!(!maintainer_had_the_last_word(""));
+    }
 
     #[test]
     fn page_subjects() {

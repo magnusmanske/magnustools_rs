@@ -1,7 +1,7 @@
 //! Dates, tools, and closing/reopening issues, where the update could not
 //! settle them.
 
-use super::{ToolMatcher, format_time, signature_times};
+use super::{ToolMatcher, format_time, maintainer_had_the_last_word, signature_times};
 use crate::buggregator::MAINTAINER;
 use crate::buggregator::issues;
 use anyhow::Result;
@@ -62,7 +62,7 @@ pub(super) async fn tidy(conn: &mut Conn, tools: &ToolMatcher) -> Result<()> {
         )
         .await?;
     for (issue_id, wikitext) in replied {
-        if wikitext.trim().lines().last().is_some_and(|line| super::MAINTAINER_SIGNATURE.is_match(line)) {
+        if maintainer_had_the_last_word(&wikitext) {
             issues::set_status(conn, issue_id, "CLOSED", MAINTAINER).await?;
         }
     }

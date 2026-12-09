@@ -1,8 +1,8 @@
 //! Issues from the watched wiki talk pages.
 
 use super::{
-    NewIssue, ToolMatcher, create_issue, db_label, db_url, format_time, sections, signature_times, trim_markup,
-    upsert_urls, upsert_users, urls, wiki_users,
+    NewIssue, ToolMatcher, create_issue, db_label, db_url, format_time, maintainer_had_the_last_word, sections,
+    signature_times, trim_markup, upsert_urls, upsert_users, urls, wiki_users,
 };
 use crate::buggregator::MAINTAINER;
 use crate::buggregator::issues::{self, text_id};
@@ -300,8 +300,7 @@ async fn reopen_on_reply(
         )
         .await?;
     let closed_by_maintenance = last_close.is_some_and(|(user, text)| user == MAINTAINER && text == "CLOSED");
-    let last_line_is_maintainer =
-        wikitext.trim().lines().last().is_some_and(|line| super::MAINTAINER_SIGNATURE.is_match(line));
+    let last_line_is_maintainer = maintainer_had_the_last_word(wikitext);
     if closed_by_maintenance && !last_line_is_maintainer {
         issues::set_status(conn, issue_id, "OPEN", MAINTAINER).await?;
     }
