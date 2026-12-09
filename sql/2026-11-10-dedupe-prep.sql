@@ -1,12 +1,11 @@
 -- One-off preparation for the 2026-11-10 issue/user/text dedupe.
 --
--- Run this first, on a copy, then:
---   magnustools_rs --config <copy> buggregator-dedupe            # dry run
---   magnustools_rs --config <copy> buggregator-dedupe --apply    # clean up
+-- These columns and indexes are in `buggregator.sql`; this file is for
+-- databases created before then. Nothing here is destructive.
 --
--- `buggregator-dedupe --apply` can also add these columns and indexes itself,
--- so this file is mainly for review and for deployments that prefer plain SQL.
--- Nothing here is destructive; the unique keys are in the finish migration.
+-- A database that still holds duplicate rows has to lose them before
+-- `2026-11-10-unique-keys.sql` can be applied; that was the old one-off
+-- `buggregator-dedupe` command, available from git history.
 
 -- Text is deduplicated by SHA-256 from now on. Existing rows get their hash
 -- filled in; `text` is mediumtext, so this is the only practical index.

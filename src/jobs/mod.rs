@@ -6,7 +6,7 @@ mod mail;
 mod monitor;
 
 use crate::buggregator::dashboard::{self, admin, maintenance};
-use crate::buggregator::{dedupe, issues, update};
+use crate::buggregator::{issues, update};
 use crate::state::AppState;
 use anyhow::Result;
 use clap::{Subcommand, ValueEnum};
@@ -40,11 +40,6 @@ pub enum Command {
     },
     /// Only the tidying up of issues: dates, tools, closing old ones.
     BuggregatorMaintenance,
-    /// Collapses duplicate issues, users, texts and links; dry run unless `--apply`.
-    BuggregatorDedupe {
-        #[arg(long)]
-        apply: bool,
-    },
     /// Tool descriptions and keywords from Toolhub.
     Toolhub,
     /// What each tool's web address answers (twice an hour).
@@ -95,7 +90,6 @@ pub async fn run(command: Command, state: &AppState) -> Result<()> {
     match command {
         Command::BuggregatorUpdate { full } => update::update(state, full).await?,
         Command::BuggregatorMaintenance => update::maintenance(&mut state.tool_db.conn().await?).await?,
-        Command::BuggregatorDedupe { apply } => dedupe::run(&mut state.tool_db.conn().await?, apply).await?,
         Command::Toolhub => update::toolhub(state, &mut state.tool_db.conn().await?).await?,
         Command::Webstatus => update::web_status(&mut state.tool_db.conn().await?).await?,
         Command::DashboardMaintenance => maintenance::maintenance(&mut state.tool_db.conn().await?, now).await?,

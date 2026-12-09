@@ -160,31 +160,31 @@ copy (`mysql://user@localhost/db?socket=…`); `sql/buggregator.sql` has the sch
 database and stop the web service and jobs, then run them in order:
 
 1. `2026-11-09-git-issue-site.sql`, `2026-11-09-wiki-duplicates.sql`
-2. `2026-11-10-dedupe-prep.sql`
-3. `magnustools_rs --config … buggregator-dedupe` (dry run), then `--apply`
-4. `2026-11-10-utf8mb4.sql`, `2026-11-10-null-dates-tools.sql`,
+2. `2026-11-10-dedupe-prep.sql`, then `2026-11-10-unique-keys.sql`
+3. `2026-11-10-utf8mb4.sql`, `2026-11-10-null-dates-tools.sql`,
    `2026-11-10-drop-legacy-views.sql`, `2026-11-10-token-hash-ascii.sql`
-5. `2026-11-22-drop-api-issues-url.sql` — only after deploying the code that
+4. `2026-11-22-drop-api-issues-url.sql` — only after deploying the code that
    no longer reads the column
-6. `2026-11-23-tool-php-versions.sql` — active PHP rows to `php8.4`
+5. `2026-11-23-tool-php-versions.sql` — active PHP rows to `php8.4`
    (applied on the live tool database on 2026-11-23)
-7. `2026-11-25-git-repos.sql` — moved and missing `git_repo` rows
+6. `2026-11-25-git-repos.sql` — moved and missing `git_repo` rows
    (applied on the live tool database on 2026-11-25)
-8. `2026-11-25-tool-repos.sql` — `tool` rows for code-only projects and
+7. `2026-11-25-tool-repos.sql` — `tool` rows for code-only projects and
    their `git_repo` rows (applied on the live tool database on 2026-11-25)
-9. `2026-11-25-dead-repos.sql` — removes gone/archived `git_repo` rows
+8. `2026-11-25-dead-repos.sql` — removes gone/archived `git_repo` rows
    (applied on the live tool database on 2026-11-25)
 
-`buggregator-dedupe` reports duplicate issues, users, texts and links;
-`--apply` collapses them and installs the natural keys. Do not run it against a
-database that is still being written to.
+A database from before the 2026-11-10 cleanup has to lose its duplicate issues,
+users, texts and links before `2026-11-10-unique-keys.sql` can add the natural
+keys. That cleanup was a one-off `buggregator-dedupe` command and is no longer
+part of the binary; use it from git history, with the web service and jobs
+stopped, if you still need it.
 
 ## Jobs
 
 The same binary runs the background jobs: `magnustools_rs --help` lists them,
 and `jobs.yaml` schedules them on Toolforge. Service dashboard administration
-is `magnustools_rs dashboard add|rotate|enable|disable|list|reinfer`; the
-one-off duplicate cleanup is `magnustools_rs buggregator-dedupe`. The daily
+is `magnustools_rs dashboard add|rotate|enable|disable|list|reinfer`. The daily
 `terminator-refresh` job rebuilds the Wikidata Terminator's candidate index.
 The Buggregator update runs hourly. Wiki talk pages are checked every run;
 GitHub is checked every hour when `github_token` (or `$GITHUB_TOKEN`) is set,

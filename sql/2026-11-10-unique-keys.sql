@@ -1,12 +1,10 @@
 -- One-off finish for the 2026-11-10 dedupe.
 --
--- Run this only after `magnustools_rs buggregator-dedupe --apply` reports no
--- duplicates. These keys make the identity of an issue a natural one
+-- Run this only once the duplicates are gone (the old one-off
+-- `buggregator-dedupe` command, available from git history, or cleaned up by
+-- hand). These keys make the identity of an issue a natural one
 -- (`site` + `url`), and keep `user`, `user_issue`, `url_issue` and `text`
 -- from accumulating duplicate rows again.
---
--- `buggregator-dedupe --apply` adds these keys itself once the data is clean;
--- this file is the explicit/manual equivalent.
 
 ALTER TABLE `issue`
   ADD UNIQUE KEY `site_url` (`site`,`url`);

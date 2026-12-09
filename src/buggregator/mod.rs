@@ -4,7 +4,6 @@
 
 mod api;
 pub mod dashboard;
-pub(crate) mod dedupe;
 mod ingest;
 pub mod issues;
 mod toolinfo;
