@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use wikimisc::mysql_async::prelude::Queryable;
-use wikimisc::mysql_async::{Conn, Params as DbParams, Value as DbValue};
+use wikimisc::mysql_async::{Conn, Error as DbError, Params as DbParams, Value as DbValue};
 use wikimisc::sparql_client::SparqlClient;
 use wikimisc::sparql_endpoint::SparqlEndpoint;
 
@@ -109,19 +109,23 @@ async fn run_precomputed(
     note: &mut Option<String>,
 ) -> Result<Vec<Candidate>, AppError> {
     let mut conn = state.terminator_db.conn().await?;
-    if !top_candidates_ready(&mut conn).await? {
-        *note = Some(
-            "The candidate index has not been built yet. Either run a SPARQL-restricted search, or wait for the daily refresh."
-                .to_string(),
-        );
-        return Ok(vec![]);
-    }
-    if !has_precomputed_language(&mut conn, params).await? {
-        *note = Some(format!(
-            "No precomputed candidates for {}. Add a SPARQL restriction to search these languages live.",
-            params.missing_languages.join(", ")
-        ));
-        return Ok(vec![]);
+    match has_precomputed_language(&mut conn, params).await {
+        Ok(true) => {}
+        Ok(false) => {
+            *note = Some(format!(
+                "No precomputed candidates for {}. Add a SPARQL restriction to search these languages live.",
+                params.missing_languages.join(", ")
+            ));
+            return Ok(vec![]);
+        }
+        Err(AppError::Upstream(error)) if is_missing_table(&error) => {
+            *note = Some(
+                "The candidate index has not been built yet. Either run a SPARQL-restricted search, or wait for the daily refresh."
+                    .to_string(),
+            );
+            return Ok(vec![]);
+        }
+        Err(error) => return Err(error),
     }
     let (where_sql, params_db) = precomputed_where(params, exclude_p31);
     let game = params.mode == Mode::Game;
@@ -175,10 +179,9 @@ fn precomputed_where(params: &SearchParams, exclude_p31: Option<&[u32]>) -> (Str
     (sql, values)
 }
 
-async fn top_candidates_ready(conn: &mut Conn) -> Result<bool, AppError> {
-    let row: Option<(String,)> =
-        conn.exec_first("SHOW TABLES LIKE 'top_candidates'", ()).await.map_err(anyhow::Error::from)?;
-    Ok(row.is_some())
+/// MySQL error 1146: the table does not exist.
+fn is_missing_table(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<DbError>().is_some_and(|error| matches!(error, DbError::Server(server) if server.code == 1146))
 }
 
 async fn has_precomputed_language(conn: &mut Conn, params: &SearchParams) -> Result<bool, AppError> {
@@ -365,5 +368,18 @@ mod tests {
         let (sql, values) = precomputed_where(&params, Some(&[5, 6]));
         assert_eq!(sql, "type=? AND language IN (?,?) AND p31 NOT IN (?,?)");
         assert_eq!(values.len(), 5);
+    }
+
+    #[test]
+    fn missing_table_errors_are_recognised() {
+        let server = |code| {
+            anyhow::Error::from(DbError::Server(wikimisc::mysql_async::ServerError {
+                code,
+                message: "error".into(),
+                state: "42S02".into(),
+            }))
+        };
+        assert!(is_missing_table(&server(1146)));
+        assert!(!is_missing_table(&server(1064)));
     }
 }
