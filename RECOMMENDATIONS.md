@@ -35,8 +35,5 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 ### Shared helpers that would remove most duplication
 - **Wiki selection**: `Wiki::new(&request.language, &request.project)` is repeated in many tools, and `wiki_and_project`, `effective_project` and `interwiki::project` normalise it differently. Fix: a `#[serde(flatten)] WikiChoice` with `.wiki()`.
 
-### Near-duplicate modules
-- Small copies: `text_or` (`not_in_the_other_language` / `usualsuspects`, though one lowercases); the sort "by count descending, then title" written 8 times.
-
 ### Minor
 - `buggregator/dedupe.rs:221-263`: collapsing duplicates throws away the duplicate's manually set tool and priority. This is a one-off tool that has already been run, so it only matters if it is run again.
