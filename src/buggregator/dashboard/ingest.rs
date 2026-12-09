@@ -47,39 +47,55 @@ pub async fn ingest(conn: &mut Conn, service_id: u64, push: &Push, now: i64) -> 
             (service_id, &push.uid),
         )
         .await?;
+    // One transaction, so a failure halfway leaves no partial push behind.
+    let mut tx = conn.start_transaction(Default::default()).await?;
     let instance_id = match row.as_ref().map(Instance::from_row).transpose()? {
-        None => create_instance(conn, service_id, push, now).await?,
+        None => create_instance(&mut tx, service_id, push, now).await?,
         Some(instance) => {
-            if let Err(rejected) = check_can_push(conn, &instance, push, now).await? {
+            if let Err(rejected) = check_can_push(&mut tx, &instance, push, now).await? {
+                tx.rollback().await?;
                 return Ok(Err(rejected));
             }
             instance.id
         }
     };
-    let skipped = push.skipped + store_points(conn, service_id, push, instance_id, now).await?;
+    let skipped = push.skipped + store_points(&mut tx, service_id, push, instance_id, now).await?;
     for event in &push.events {
-        conn.exec_drop(
+        tx.exec_drop(
             "INSERT INTO dash_event (service_id, instance_id, ts, level, message) VALUES (?, ?, ?, ?, ?)",
             (service_id, instance_id, event.ts, event.level, &event.message),
         )
         .await?;
     }
-    update_instance(conn, instance_id, push, now).await?;
+    update_instance(&mut tx, instance_id, push, now).await?;
+    tx.commit().await?;
     // Ended instances are inferred by the hourly maintenance, not on every push.
     Ok(Ok(skipped))
 }
 
-async fn create_instance(conn: &mut Conn, service_id: u64, push: &Push, now: i64) -> Result<u64> {
+async fn create_instance(conn: &mut impl Queryable, service_id: u64, push: &Push, now: i64) -> Result<u64> {
+    // Two replicas may race to create it; the unique key makes that idempotent.
     conn.exec_drop(
         "INSERT INTO dash_instance (service_id, component, uid, host, version, started_at, last_seen)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)",
         (service_id, &push.component, &push.uid, &push.host, &push.version, push.started, now),
     )
     .await?;
-    conn.last_insert_id().ok_or_else(|| anyhow::anyhow!("no dash_instance id"))
+    crate::buggregator::last_id(conn).await
 }
 
-async fn check_can_push(conn: &mut Conn, instance: &Instance, push: &Push, now: i64) -> Result<Result<(), Rejected>> {
+async fn check_can_push(
+    conn: &mut impl Queryable,
+    instance: &Instance,
+    push: &Push,
+    now: i64,
+) -> Result<Result<(), Rejected>> {
+    // Check the gap first: a refused push must not have revived the instance.
+    let gap = i64::try_from(MIN_PUSH_GAP_SECS).unwrap_or(15);
+    if push.exit.is_none() && instance.last_seen > now - gap {
+        return Ok(Err(Rejected(429, "Too many pushes")));
+    }
     if instance.ended_at.is_some() {
         // An instance wrongly declared dead (e.g. after a network outage) comes
         // back to life; one that reported its own end does not.
@@ -93,14 +109,10 @@ async fn check_can_push(conn: &mut Conn, instance: &Instance, push: &Push, now: 
         )
         .await?;
     }
-    let gap = i64::try_from(MIN_PUSH_GAP_SECS).unwrap_or(15);
-    if push.exit.is_none() && instance.last_seen > now - gap {
-        return Ok(Err(Rejected(429, "Too many pushes")));
-    }
     Ok(Ok(()))
 }
 
-async fn update_instance(conn: &mut Conn, instance_id: u64, push: &Push, now: i64) -> Result<()> {
+async fn update_instance(conn: &mut impl Queryable, instance_id: u64, push: &Push, now: i64) -> Result<()> {
     conn.exec_drop(
         "UPDATE dash_instance SET last_seen=?, version=?, rss_bytes=COALESCE(?, rss_bytes),
          mem_limit_bytes=COALESCE(?, mem_limit_bytes) WHERE id=?",
@@ -125,7 +137,13 @@ fn kind_name(kind: MetricKind) -> &'static str {
 }
 
 /// Returns the number of metrics skipped.
-async fn store_points(conn: &mut Conn, service_id: u64, push: &Push, instance_id: u64, now: i64) -> Result<usize> {
+async fn store_points(
+    conn: &mut impl Queryable,
+    service_id: u64,
+    push: &Push,
+    instance_id: u64,
+    now: i64,
+) -> Result<usize> {
     // "name\nlabels" => (series id, kind)
     let rows: Vec<(u64, String, String, String)> = conn
         .exec(
@@ -155,11 +173,12 @@ async fn store_points(conn: &mut Conn, service_id: u64, push: &Push, instance_id
             }
             None => {
                 conn.exec_drop(
-                    "INSERT INTO dash_series (service_id, component, name, labels, kind) VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO dash_series (service_id, component, name, labels, kind) VALUES (?, ?, ?, ?, ?)
+                     ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)",
                     (service_id, &push.component, &metric.name, &metric.labels, kind),
                 )
                 .await?;
-                let id = conn.last_insert_id().ok_or_else(|| anyhow::anyhow!("no dash_series id"))?;
+                let id = crate::buggregator::last_id(conn).await?;
                 series.insert(key, (id, kind.to_string()));
                 (id, kind.to_string())
             }
