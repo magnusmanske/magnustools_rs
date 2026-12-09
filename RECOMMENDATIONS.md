@@ -30,7 +30,3 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 - `missingtopics.rs:318-322, 489-497`: `template_links_of` ignores `QUERY_BUDGET`.
 - `wiki_todo.rs` random mode: up to about 70 upstream calls per request. Draw all random titles in one call, and lower `MAX_LINKS`.
 
-## P4 — DRY and maintainability
-
-### Shared helpers that would remove most duplication
-- **Wiki selection**: `Wiki::new(&request.language, &request.project)` is repeated in many tools, and `wiki_and_project`, `effective_project` and `interwiki::project` normalise it differently. Fix: a `#[serde(flatten)] WikiChoice` with `.wiki()`.
