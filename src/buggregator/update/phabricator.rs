@@ -7,6 +7,7 @@
 
 use super::{NewIssue, ToolMatcher, create_issue, db_label, db_url, upsert_urls, upsert_users};
 use crate::buggregator::issues::text_id;
+use crate::buggregator::{MAINTAINER, issues};
 use crate::regex;
 use crate::state::AppState;
 use anyhow::Result;
@@ -176,14 +177,15 @@ async fn store_task(conn: &mut Conn, task: &Task, tool: Option<u64>) -> Result<(
 
     let mut tx = conn.start_transaction(Default::default()).await?;
     let description_id = text_id(&mut tx, &task.description).await?;
+    let current: Option<(String,)> = tx.exec_first("SELECT status FROM issue WHERE id=?", (issue_id,)).await?;
+    let was_closed = current.as_ref().is_some_and(|(status,)| status == "CLOSED");
     tx.exec_drop(
-        "UPDATE issue SET status=?, label=?, description_text_id=?,
+        "UPDATE issue SET label=?, description_text_id=?,
            date_created=COALESCE(date_created, ?),
            date_last=COALESCE(GREATEST(date_last, ?), date_last, ?),
            tool=COALESCE(tool, ?)
          WHERE id=?",
         (
-            task.status,
             db_label(&task.label),
             description_id,
             task.date_created.as_deref(),
@@ -200,6 +202,11 @@ async fn store_task(conn: &mut Conn, task: &Task, tool: Option<u64>) -> Result<(
         upsert_users(&mut tx, issue_id, "PHABRICATOR", std::iter::once(user.as_str())).await?;
     }
     tx.commit().await?;
+    // A task may close an issue, but a closed issue stays closed: that is the
+    // maintainer's last word. The change is logged like a manual one.
+    if task.status == "CLOSED" && !was_closed {
+        issues::set_status(conn, issue_id, "CLOSED", MAINTAINER).await?;
+    }
     Ok(())
 }
 

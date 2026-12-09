@@ -3,6 +3,7 @@
 use super::{NewIssue, create_issue, db_label, db_url, format_time, upsert_urls, upsert_users, urls};
 use crate::buggregator::issues::text_id;
 use crate::buggregator::safe_url;
+use crate::buggregator::{MAINTAINER, issues};
 use crate::state::AppState;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -185,7 +186,7 @@ async fn sync_repo(
     // array, and the repository is skipped then. So an empty list really
     // means no open issues, and every stored issue is closed.
     for issue_id in issues_to_close(&stored, &open_numbers) {
-        conn.exec_drop("UPDATE issue SET status='CLOSED' WHERE id=?", (issue_id,)).await?;
+        issues::set_status(conn, issue_id, "CLOSED", MAINTAINER).await?;
     }
     tracing::debug!("{}: {} open, {} stored", repo.html_url, open_numbers.len(), stored.len());
     Ok(())
@@ -275,14 +276,17 @@ async fn update_forge_issue(conn: &mut Conn, issue_id: u64, forge: Forge, json: 
     let description = json["body"].as_str().unwrap_or_default();
     let title = json["title"].as_str().unwrap_or_default();
     let updated = iso_time(&json["updated_at"]);
+    let upstream_status = issue_status(json);
+    let current: Option<(String,)> = conn.exec_first("SELECT status FROM issue WHERE id=?", (issue_id,)).await?;
+    let was_closed = current.as_ref().is_some_and(|(status,)| status == "CLOSED");
     let mut tx = conn.start_transaction(Default::default()).await?;
     let description_id = text_id(&mut tx, description).await?;
     // `IGNORE`: a repository rename can collide with another issue's old URL;
     // the mapping still identifies this one.
     tx.exec_drop(
-        "UPDATE IGNORE issue SET status=?, label=?, url=?, description_text_id=?,
+        "UPDATE IGNORE issue SET label=?, url=?, description_text_id=?,
            date_last=COALESCE(GREATEST(date_last, ?), date_last, ?) WHERE id=?",
-        (issue_status(json), db_label(title), url, description_id, updated.as_deref(), updated.as_deref(), issue_id),
+        (db_label(title), url, description_id, updated.as_deref(), updated.as_deref(), issue_id),
     )
     .await?;
     let urls = urls(description);
@@ -291,6 +295,11 @@ async fn update_forge_issue(conn: &mut Conn, issue_id: u64, forge: Forge, json: 
         upsert_users(&mut tx, issue_id, forge.site(), std::iter::once(login)).await?;
     }
     tx.commit().await?;
+    // The forge may close an issue, but a closed issue stays closed: that is
+    // the maintainer's last word. The change is logged like a manual one.
+    if upstream_status == "CLOSED" && !was_closed {
+        issues::set_status(conn, issue_id, "CLOSED", MAINTAINER).await?;
+    }
     Ok(())
 }
 
