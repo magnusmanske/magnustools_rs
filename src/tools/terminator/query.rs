@@ -3,7 +3,7 @@
 
 use super::builder;
 use super::{Mode, SearchType, SortField};
-use crate::cache::TimedCache;
+use crate::cache::{TimedCache, TimedMap};
 use crate::state::AppState;
 use crate::web::AppError;
 use rand::Rng;
@@ -26,6 +26,9 @@ const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
 static MAIN_P31: TimedCache<Vec<u32>> = TimedCache::new(Duration::from_secs(3_600));
 static LANGUAGES: TimedCache<Vec<(String, String)>> = TimedCache::new(Duration::from_secs(86_400));
+/// Present-language working sets, keyed by the parameters and the index
+/// epoch. The presence check is live WDQS data, so entries are short-lived.
+static PRESENT_CACHE: TimedMap<String, PresentSet> = TimedMap::new(Duration::from_secs(300), 16);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Candidate {
@@ -35,6 +38,14 @@ pub struct Candidate {
     pub sitelinks: i64,
     pub score: i64,
     pub p31: u32,
+}
+
+/// The candidates that have at least one of the requested present languages.
+#[derive(Debug)]
+struct PresentSet {
+    candidates: Vec<Candidate>,
+    /// The database query hit `PRESENT_WORKING_SET`, so it may have dropped some.
+    truncated: bool,
 }
 
 #[derive(Debug)]
@@ -152,18 +163,71 @@ async fn run_precomputed(
          GROUP BY q ORDER BY {} DESC, q LIMIT {PRESENT_WORKING_SET}",
         params.sort.as_str()
     );
-    let candidates = rows_from_sql(&mut conn, sql, params_db).await?;
-    if candidates.len() >= PRESENT_WORKING_SET {
-        *note = Some(format!("Present-language results are limited to the top {PRESENT_WORKING_SET} candidates."));
-    }
-    // A game only shows one item, so check presence for a sample instead of all.
-    let candidates = if game { pick_random(candidates, GAME_PRESENCE_SAMPLE) } else { candidates };
-    let have = filter_by_presence(&candidates, params).await?;
-    let candidates: Vec<Candidate> = candidates.into_iter().filter(|candidate| have.contains(&candidate.q)).collect();
     if game {
+        let candidates = rows_from_sql(&mut conn, sql, params_db).await?;
+        if candidates.len() >= PRESENT_WORKING_SET {
+            *note = Some(format!("Present-language results are limited to the top {PRESENT_WORKING_SET} candidates."));
+        }
+        // A game only shows one item, so check presence for a sample instead of all.
+        let candidates = pick_random(candidates, GAME_PRESENCE_SAMPLE);
+        let have = filter_by_presence(&candidates, params).await?;
+        let candidates: Vec<Candidate> =
+            candidates.into_iter().filter(|candidate| have.contains(&candidate.q)).collect();
         return Ok(pick_random(candidates, 1));
     }
-    Ok(candidates.into_iter().skip(params.offset).take(params.max_results).collect())
+
+    let epoch = last_refresh(&mut conn).await?;
+    let key = present_key(params, exclude_p31, &epoch);
+    let set = PRESENT_CACHE.get_or_fetch(key, async || present_set(&mut conn, params, exclude_p31).await).await?;
+    if set.truncated {
+        *note = Some(format!("Present-language results are limited to the top {PRESENT_WORKING_SET} candidates."));
+    }
+    Ok(set.candidates.iter().skip(params.offset).take(params.max_results).cloned().collect())
+}
+
+/// The candidates with a requested present language, without the offset.
+async fn present_set(
+    conn: &mut Conn,
+    params: &SearchParams,
+    exclude_p31: Option<&[u32]>,
+) -> Result<PresentSet, AppError> {
+    let (where_sql, params_db) = precomputed_where(params, exclude_p31);
+    let sql = format!(
+        "SELECT q, MAX(score) AS score, MAX(claims) AS claims, MAX(identifiers) AS identifiers, \
+         MAX(sitelinks) AS sitelinks, MAX(p31) AS p31 FROM top_candidates WHERE {where_sql} \
+         GROUP BY q ORDER BY {} DESC, q LIMIT {PRESENT_WORKING_SET}",
+        params.sort.as_str()
+    );
+    let candidates = rows_from_sql(conn, sql, params_db).await?;
+    let truncated = candidates.len() >= PRESENT_WORKING_SET;
+    let have = filter_by_presence(&candidates, params).await?;
+    let candidates = candidates.into_iter().filter(|candidate| have.contains(&candidate.q)).collect();
+    Ok(PresentSet { candidates, truncated })
+}
+
+/// Identifies a present-language working set: everything that shapes it, plus
+/// the index epoch so a refresh cannot serve the old set.
+fn present_key(params: &SearchParams, exclude_p31: Option<&[u32]>, epoch: &str) -> String {
+    let excluded =
+        exclude_p31.map(|p31| p31.iter().map(u32::to_string).collect::<Vec<_>>().join(",")).unwrap_or_default();
+    format!(
+        "{epoch}|{}|{}|{}|{}|{}|{excluded}",
+        params.search_type.as_str(),
+        params.present_type.as_str(),
+        params.missing_languages.join(","),
+        params.present_languages.join(","),
+        params.sort.as_str(),
+    )
+}
+
+/// When the candidate index was last rebuilt; changes the cached working sets.
+async fn last_refresh(conn: &mut Conn) -> Result<String, AppError> {
+    let value: Option<(String,)> = match conn.exec_first("SELECT value FROM meta WHERE name='last_refresh'", ()).await {
+        Ok(value) => value,
+        Err(DbError::Server(server)) if server.code == 1146 => None,
+        Err(error) => return Err(anyhow::Error::from(error).into()),
+    };
+    Ok(value.map(|(value,)| value).unwrap_or_default())
 }
 
 fn precomputed_where(params: &SearchParams, exclude_p31: Option<&[u32]>) -> (String, Vec<DbValue>) {
@@ -368,6 +432,29 @@ mod tests {
         let (sql, values) = precomputed_where(&params, Some(&[5, 6]));
         assert_eq!(sql, "type=? AND language IN (?,?) AND p31 NOT IN (?,?)");
         assert_eq!(values.len(), 5);
+    }
+
+    #[test]
+    fn present_cache_key_covers_the_working_set() {
+        let params = |present: &str| SearchParams {
+            search_type: SearchType::Labels,
+            present_type: SearchType::Labels,
+            missing_languages: vec!["cy".into()],
+            present_languages: vec![present.into()],
+            sparql: String::new(),
+            sort: SortField::Score,
+            show_untranslatables: false,
+            max_results: 50,
+            offset: 0,
+            mode: Mode::Top,
+        };
+        let en = params("en");
+        assert_eq!(present_key(&en, Some(&[5]), "1"), present_key(&en, Some(&[5]), "1"));
+        assert_ne!(present_key(&en, Some(&[5]), "1"), present_key(&en, Some(&[5]), "2"));
+        assert_ne!(present_key(&en, Some(&[5]), "1"), present_key(&params("de"), Some(&[5]), "1"));
+        assert_ne!(present_key(&en, Some(&[5]), "1"), present_key(&en, Some(&[6]), "1"));
+        let paged = SearchParams { max_results: 10, offset: 100, ..params("en") };
+        assert_eq!(present_key(&en, Some(&[5]), "1"), present_key(&paged, Some(&[5]), "1"));
     }
 
     #[test]
