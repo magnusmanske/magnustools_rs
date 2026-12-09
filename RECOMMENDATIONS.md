@@ -15,14 +15,9 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 
 ## P3 — Performance
 
-### Algorithmic / N+1
-- `commonsapi.rs:95-101, 193-251`: 1 `imageinfo` request + 1 `wbgetentities` request per image (up to 50 each). Both APIs accept 50 titles or ids per call.
-
 ### Repeated work that should be cached or skipped
-- `terminator/query.rs:141-156`: with `present` set, non-game requests (and every Next/Prev page) still load 5,000 rows and run 5 WDQS queries. Fix: cache per parameter set.
 - `random_out_of_sight.rs:93-100`: `ORDER BY RAND()` over the full set on every request.
 
 ### Sequential I/O that should be concurrent (bounded)
-- `multidesc.rs:189-207` (a language-link chain, up to 100 calls).
 - `missingtopics.rs:318-322, 489-497`: `template_links_of` ignores `QUERY_BUDGET`.
 
