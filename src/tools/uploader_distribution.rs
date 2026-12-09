@@ -64,25 +64,34 @@ pub async fn handler(
 async fn results(state: &AppState, request: &Request) -> Result<Results, AppError> {
     let wiki = Wiki::from_params(&request.lang, &request.project)?;
     let tree = state.replicas.category_tree(&wiki, request.cat1.trim(), DEPTH).await?;
+    // One more than kept, to know whether there are more.
+    let mut files =
+        state.replicas.some_pages_in_tree(&wiki, request.cat1.trim(), DEPTH, NS_FILE, Some(MAX_FILES + 1)).await?;
+    let mut capped = files.len() > MAX_FILES;
+    files.truncate(MAX_FILES);
+    for other in request.cat2.lines().map(str::trim).filter(|c| !c.is_empty()) {
+        let other_files = state.replicas.some_pages_in_tree(&wiki, other, DEPTH, NS_FILE, Some(MAX_FILES + 1)).await?;
+        capped |= other_files.len() > MAX_FILES;
+        let other_files: HashSet<String> = other_files.into_iter().collect();
+        files.retain(|file| other_files.contains(file));
+    }
+    files.sort();
+
     let mut conn = state.replicas.conn(&wiki, CATEGORY_TABLES).await?;
+    // Only the capped files, with all their categories; the tree can be too
+    // large for an IN list, so the in-tree ones are picked below.
     let sql = "SELECT page_title, lt_title FROM page
         JOIN categorylinks ON cl_from=page_id JOIN linktarget ON cl_target_id=lt_id
-        WHERE page_namespace=6 AND lt_namespace=14 AND lt_title IN";
-    let pairs: Vec<(String, String)> = select_in(&mut conn, sql, "", &[], &tree).await?;
+        WHERE page_namespace=6 AND lt_namespace=14 AND page_title IN";
+    let pairs: Vec<(String, String)> = select_in(&mut conn, sql, "", &[], &files).await?;
     // A file in several categories of the tree counts for the first.
+    let tree_categories: HashSet<&str> = tree.iter().map(String::as_str).collect();
     let mut category_of: HashMap<String, String> = HashMap::new();
     for (file, category) in pairs {
-        category_of.entry(file).or_insert(category);
+        if tree_categories.contains(category.as_str()) {
+            category_of.entry(file).or_insert(category);
+        }
     }
-    for other in request.cat2.lines().map(str::trim).filter(|c| !c.is_empty()) {
-        let files: HashSet<String> =
-            state.replicas.pages_in_tree(&wiki, other, DEPTH, NS_FILE).await?.into_iter().collect();
-        category_of.retain(|file, _| files.contains(file));
-    }
-    let mut files: Vec<String> = category_of.keys().cloned().collect();
-    files.sort();
-    let capped = files.len() > MAX_FILES;
-    files.truncate(MAX_FILES);
 
     let mut core = state.replicas.conn(&wiki, &["file", "filerevision", "actor"]).await?;
     let sql = "SELECT file_name, actor_name FROM file

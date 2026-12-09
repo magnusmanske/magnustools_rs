@@ -3,8 +3,5 @@
 Code review from 2026-12-08. Clippy (`--all-targets`) is clean. Purely cosmetic issues are left out.
 Each section is roughly sorted by impact, most important first. Line numbers refer to commit `6c793f1`.
 
-## P1 — Security and unbounded public requests
-
-### Unbounded work per public request
-- `uploader_distribution.rs:71,79`: uncapped `select_in`/`pages_in_tree` truncate only after loading everything. Fix: use `some_pages_in_tree(.., Some(MAX + 1))`, as `usualsuspects.rs:197` and `redirector.rs:118` already do.
+All items are addressed.
 
