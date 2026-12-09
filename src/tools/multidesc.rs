@@ -1,6 +1,7 @@
 //! `multidesc.php`: descriptions for a Commons file from the articles that
 //! use it, or a first paragraph per language for a gallery.
 
+use crate::concurrent;
 use crate::mediawiki::page_contents;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
@@ -17,6 +18,9 @@ use wikimisc::mysql_async::prelude::Queryable;
 
 /// Languages followed; the old tool could follow a very long chain.
 const MAX_LANGUAGES: usize = 100;
+/// Languages fetched at once; the results are still used in queue order.
+const LANGUAGE_WAVE: usize = 16;
+const LANGUAGE_CONCURRENCY: usize = 6;
 const MAX_PAGES_PER_LANGUAGE: usize = 200;
 /// Uses read for one file; widely used files (flags, logos) have millions.
 const MAX_USES: usize = 20_000;
@@ -187,22 +191,42 @@ async fn article_output(
     let mut titles: BTreeMap<String, String> = BTreeMap::new();
     let mut links: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
-    while let Some((language, page_title)) = queue.pop_front() {
-        if !seen.insert(language.clone()) || seen.len() > MAX_LANGUAGES {
-            continue;
+    while !queue.is_empty() && seen.len() < MAX_LANGUAGES {
+        let wave: Vec<(String, String)> = queue.drain(..queue.len().min(LANGUAGE_WAVE)).collect();
+        let mut fetches = vec![];
+        for (index, (language, page_title)) in wave.iter().enumerate() {
+            let wiki = match Wiki::new(language, "wikipedia") {
+                Ok(wiki) => Some(wiki),
+                Err(_) if language.as_str() == baseon => Some(base_wiki.clone()),
+                Err(_) => None,
+            };
+            if let Some(wiki) = wiki {
+                fetches.push((index, page_title.clone(), wiki));
+            }
         }
-        let wiki = match Wiki::new(&language, "wikipedia") {
-            Ok(wiki) => wiki,
-            Err(_) if language == baseon => base_wiki.clone(),
-            Err(_) => continue,
-        };
-        let (text, langlinks) = article_and_links(&state.http, &wiki, &page_title).await?;
-        texts.insert(language.clone(), text);
-        titles.insert(language.clone(), page_title);
-        for (link_language, link_title) in langlinks {
-            links.entry(language.clone()).or_default().insert(link_language.clone());
-            if !seen.contains(&link_language) {
-                queue.push_back((link_language, link_title));
+        let http = state.http.clone();
+        let fetched = concurrent::map(fetches, LANGUAGE_CONCURRENCY, move |(index, page_title, wiki)| {
+            let http = http.clone();
+            async move { (index, article_and_links(&http, &wiki, &page_title).await) }
+        })
+        .await;
+        let mut results = std::iter::repeat_with(|| None).take(wave.len()).collect::<Vec<_>>();
+        for (index, result) in fetched {
+            results[index] = Some(result);
+        }
+        for (index, (language, page_title)) in wave.into_iter().enumerate() {
+            if !seen.insert(language.clone()) || seen.len() > MAX_LANGUAGES {
+                continue;
+            }
+            let Some(result) = results[index].take() else { continue };
+            let (text, langlinks) = result?;
+            texts.insert(language.clone(), text);
+            titles.insert(language.clone(), page_title);
+            for (link_language, link_title) in langlinks {
+                links.entry(language.clone()).or_default().insert(link_language.clone());
+                if !seen.contains(&link_language) {
+                    queue.push_back((link_language, link_title));
+                }
             }
         }
     }
