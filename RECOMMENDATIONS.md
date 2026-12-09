@@ -34,8 +34,7 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 
 ### Shared helpers that would remove most duplication
 1. **Wiki selection**: `Wiki::new(&request.language, &request.project)` is repeated in many tools, and `wiki_and_project`, `effective_project` and `interwiki::project` normalise it differently. Fix: a `#[serde(flatten)] WikiChoice` with `.wiki()`.
-2. **File namespace aliases** differ between `add_information`, `commonsapi`, `icommons` and `wiki2playlist`.
-3. **Bounded concurrency** is written three different ways (an `in_flight` loop in `map2wp.rs:228-258`, a `JoinSet` per chunk in `metronom.rs` and `wp_data_url.rs`). Add one helper (`futures::stream::buffer_unordered`, which needs the `futures` crate, or `JoinSet` + `Semaphore`) and use it for the P3 concurrency items.
+2. **Bounded concurrency** is written three different ways (an `in_flight` loop in `map2wp.rs:228-258`, a `JoinSet` per chunk in `metronom.rs` and `wp_data_url.rs`). Add one helper (`futures::stream::buffer_unordered`, which needs the `futures` crate, or `JoinSet` + `Semaphore`) and use it for the P3 concurrency items.
 
 ### Near-duplicate modules
 - Buggregator: the "maintainer had the last word" check appears in both `wiki.rs:253` and `tidy.rs:65`.
