@@ -75,9 +75,11 @@ pub struct Request {
     /// The author of `{{self}}` files; the uploader by default.
     user: String,
     /// Only show the new text.
-    debug: Option<String>,
+    #[serde(default, deserialize_with = "crate::web::php_bool")]
+    debug: bool,
     /// Lines signed by the user make it their own work.
-    mynoinfo: Option<String>,
+    #[serde(default, deserialize_with = "crate::web::php_bool")]
+    mynoinfo: bool,
 }
 
 impl Default for Request {
@@ -87,8 +89,8 @@ impl Default for Request {
             project: DEFAULT_PROJECT.to_string(),
             image: String::new(),
             user: String::new(),
-            debug: None,
-            mynoinfo: None,
+            debug: false,
+            mynoinfo: false,
         }
     }
 }
@@ -149,7 +151,7 @@ async fn edit(state: &AppState, request: &Request, image: &str) -> Result<Edit, 
         user: &user.replace('_', " "),
         text: &info.text,
         exif_date: info.exif_date.as_deref(),
-        own_work: request.mynoinfo.as_deref().is_some_and(|v| !v.is_empty() && v != "0"),
+        own_work: request.mynoinfo,
     });
     Ok(Edit {
         file_url: wiki.page_url(&file),
@@ -160,7 +162,7 @@ async fn edit(state: &AppState, request: &Request, image: &str) -> Result<Edit, 
         wikitext: draft.wikitext,
         edit_time: info.edit_time,
         start_time: mediawiki::now_mw(),
-        submit: request.debug.is_none(),
+        submit: !request.debug,
     })
 }
 

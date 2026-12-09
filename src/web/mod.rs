@@ -12,7 +12,7 @@ mod static_files;
 pub use error::AppError;
 pub use page::{jsonp, render, thousands};
 pub use pager::{Pager, PagerLink};
-pub use params::{Params, bounded, php_bool, query_string};
+pub use params::{Params, bounded, php_bool, php_bool_str, query_string};
 
 use crate::state::AppState;
 use axum::Router;

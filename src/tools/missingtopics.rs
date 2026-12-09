@@ -86,7 +86,8 @@ pub struct Request {
     depth: Option<String>,
     wikimode: Output,
     /// Old links have `notemplatelinks=0` for "off".
-    notemplatelinks: Option<String>,
+    #[serde(default, deserialize_with = "crate::web::php_bool")]
+    notemplatelinks: bool,
     /// On if present, whatever the value; on by default in the empty form.
     nosingles: Option<String>,
     limitnum: Option<String>,
@@ -109,7 +110,7 @@ impl Default for Request {
             category: String::new(),
             depth: None,
             wikimode: Output::Html,
-            notemplatelinks: None,
+            notemplatelinks: false,
             nosingles: None,
             limitnum: None,
             doit: None,
@@ -141,7 +142,7 @@ impl Options {
     fn new(request: &Request) -> Self {
         Self {
             depth: number(&request.depth).unwrap_or(DEFAULT_DEPTH).min(MAX_DEPTH),
-            skip_template_links: request.notemplatelinks.as_deref().is_some_and(|v| !v.is_empty() && v != "0"),
+            skip_template_links: request.notemplatelinks,
             only_wanted: request.nosingles.is_some() || !request.wants_results(),
             limit: number(&request.limitnum).unwrap_or(1),
         }

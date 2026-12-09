@@ -36,11 +36,16 @@ fn merge<T: DeserializeOwned>(query: &str, body: &[u8]) -> Result<T, AppError> {
     wikimisc::web::params::merge(query, body).map_err(|e| AppError::BadRequest(e.to_string()))
 }
 
-/// A PHP checkbox: any value but the empty string or `"0"` is on, and an
-/// absent parameter is off. Use with `#[serde(default, deserialize_with = "php_bool")]`.
+/// A PHP checkbox value: any value but the empty string or `"0"` is on, and
+/// an absent parameter is off.
+pub fn php_bool_str(value: Option<&str>) -> bool {
+    value.is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+/// Deserializes a PHP checkbox into a `bool`. Use with
+/// `#[serde(default, deserialize_with = "php_bool")]`.
 pub fn php_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    let value = Option::<String>::deserialize(deserializer)?;
-    Ok(value.is_some_and(|value| !value.is_empty() && value != "0"))
+    Ok(php_bool_str(Option::<String>::deserialize(deserializer)?.as_deref()))
 }
 
 /// `key=value&…`, URL-encoded for a query string.

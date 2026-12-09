@@ -70,7 +70,7 @@ impl Request {
 }
 
 fn flag(value: Option<&str>) -> bool {
-    value.is_some_and(|v| !v.is_empty() && v != "0")
+    crate::web::php_bool_str(value)
 }
 
 #[derive(Debug, Clone)]

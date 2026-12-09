@@ -30,8 +30,8 @@ pub struct Request {
     dpt: Option<String>,
     #[serde(default)]
     tpl: String,
-    #[serde(default)]
-    sub: Option<String>,
+    #[serde(default, deserialize_with = "crate::web::php_bool")]
+    sub: bool,
     #[serde(default)]
     go: Option<String>,
 }
@@ -68,7 +68,7 @@ pub async fn handler(
     Params(request): Params<Request>,
 ) -> Result<Html<String>, AppError> {
     let depth = interwiki::depth(request.dpt.as_deref());
-    let include_subpages = request.sub.as_deref().is_some_and(|value| !value.is_empty() && value != "0");
+    let include_subpages = request.sub;
     let mut page = Page {
         title: "Articles without interwikis [Joanjoc]",
         request: &request,
