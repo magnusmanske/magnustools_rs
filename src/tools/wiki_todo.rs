@@ -154,9 +154,8 @@ pub async fn handler(
     let language = page.language.clone();
 
     if title.is_empty() {
-        for attempt in 1..=MAX_ATTEMPTS {
-            page.tried = attempt;
-            let title = random_title(&api).await?;
+        for (index, title) in random_titles(&api, MAX_ATTEMPTS).await?.into_iter().enumerate() {
+            page.tried = index + 1;
             // A page can be deleted between the draw and the analysis.
             match analyze(&state, config, &api, &wiki, &language, &title).await {
                 Ok(Some(analysis)) => {
@@ -208,13 +207,20 @@ async fn load_config(state: &AppState, language: &str) -> Result<Arc<Option<Conf
         .await
 }
 
-async fn random_title(api: &Api) -> Result<String, AppError> {
-    let params = api.params_into(&[("action", "query"), ("list", "random"), ("rnnamespace", "0"), ("rnlimit", "1")]);
+async fn random_titles(api: &Api, count: usize) -> Result<Vec<String>, AppError> {
+    let limit = count.to_string();
+    let params = api.params_into(&[("action", "query"), ("list", "random"), ("rnnamespace", "0"), ("rnlimit", &limit)]);
     let json = api.get_query_api_json(&params).await?;
-    json["query"]["random"][0]["title"]
-        .as_str()
-        .map(str::to_string)
-        .ok_or_else(|| AppError::Upstream(anyhow::anyhow!("the API returned no random page")))
+    let titles: Vec<String> = json["query"]["random"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|page| page["title"].as_str().map(str::to_string))
+        .collect();
+    if titles.is_empty() {
+        return Err(AppError::Upstream(anyhow::anyhow!("the API returned no random page")));
+    }
+    Ok(titles)
 }
 
 /// `None` for a redirect, which a random draw retries.
