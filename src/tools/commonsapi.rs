@@ -91,21 +91,12 @@ pub async fn handler(
     };
     let options = Arc::new(options);
     let license_data = license_data(&state.http).await?;
-    let mut fetches = tokio::task::JoinSet::new();
-    for (index, image) in images.iter().enumerate() {
-        let (http, image, options) = (state.http.clone(), image.clone(), options.clone());
-        fetches.spawn(async move {
-            let file = fetch(&http, &image, &options).await;
-            (index, file)
-        });
-    }
-    let mut results = Vec::with_capacity(images.len());
-    while let Some(res) = fetches.join_next().await {
-        let (index, file) = res.map_err(|e| anyhow::anyhow!("task join: {e}"))?;
-        results.push((index, file?));
-    }
-    results.sort_by_key(|(index, _)| *index);
-    let files: Vec<(&String, Option<File>)> = images.iter().zip(results.into_iter().map(|(_, f)| f)).collect();
+    let mut files = match options.meta || options.versions {
+        true => fetch_each(&state.http, &images, &options).await?,
+        false => fetch_many(&state.http, &images, &options).await?,
+    };
+    attach_entities(&state.http, &mut files, options.sdc).await?;
+    let files: Vec<(&String, Option<File>)> = images.iter().zip(files).collect();
     let language_names = language_names(&state.http, &files).await?;
 
     let mut response = Element::new("response").attribute("version", API_VERSION);
@@ -186,9 +177,15 @@ struct File {
     info: Map<String, Value>,
     versions: Vec<Map<String, Value>>,
     categories: Vec<String>,
-    /// The MediaInfo entity, for `sdc`.
+    /// The MediaInfo entity id, for `sdc`.
+    page_id: Option<u64>,
+    /// The MediaInfo entity, filled in by [`attach_entities`].
     entity: Option<Value>,
 }
+
+/// Files per `imageinfo` request; small enough that `extmetadata` and
+/// categories stay within the API's response size.
+const IMAGEINFO_BATCH: usize = 10;
 
 async fn fetch(http: &reqwest::Client, image: &str, options: &Options) -> anyhow::Result<Option<File>> {
     let commons = Wiki::commons();
@@ -212,21 +209,6 @@ async fn fetch(http: &reqwest::Client, image: &str, options: &Options) -> anyhow
     let json = mediawiki::api(http, &commons, &params).await?;
     let page = &json["query"]["pages"][0];
     let Some(info) = page["imageinfo"][0].as_object() else { return Ok(None) };
-    let entity = match (options.sdc, page["pageid"].as_u64()) {
-        (true, Some(id)) => {
-            let id = format!("M{id}");
-            let json = mediawiki::api(http, &commons, &[("action", "wbgetentities"), ("ids", id.as_str())]).await?;
-            json["entities"].get(&id).filter(|e| e.get("missing").is_none()).cloned()
-        }
-        _ => None,
-    };
-    let categories = page["categories"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|c| c["title"].as_str())
-        .map(|t| t.split_once(':').map_or(t, |(_, name)| name).to_string())
-        .collect();
 
     let mut versions = vec![];
     if options.versions {
@@ -247,7 +229,142 @@ async fn fetch(http: &reqwest::Client, image: &str, options: &Options) -> anyhow
             .map(|v| v.iter().filter(|(k, _)| k.as_str() != "url").map(|(k, v)| (k.clone(), v.clone())).collect())
             .collect();
     }
-    Ok(Some(File { info: info.clone(), versions, categories, entity }))
+    Ok(Some(File {
+        info: info.clone(),
+        versions,
+        categories: page_categories(page),
+        page_id: page["pageid"].as_u64(),
+        entity: None,
+    }))
+}
+
+/// The category names of a page, without their namespace.
+fn page_categories(page: &Value) -> Vec<String> {
+    page["categories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["title"].as_str())
+        .map(|t| t.split_once(':').map_or(t, |(_, name)| name).to_string())
+        .collect()
+}
+
+/// Fetches one group of files in one `imageinfo` request. `None` when the API
+/// needed continuation or did not return every requested file, so the caller
+/// has to fall back to one request per file.
+async fn fetch_group(
+    http: &reqwest::Client,
+    images: &[String],
+    options: &Options,
+) -> anyhow::Result<Option<Vec<Option<File>>>> {
+    let commons = Wiki::commons();
+    let titles = images.iter().map(|image| format!("File:{image}")).collect::<Vec<_>>().join("|");
+    let width = options.thumb_width.map(|w| w.to_string());
+    let height = options.thumb_height.map(|h| h.to_string());
+    let mut params = vec![
+        ("action", "query"),
+        ("titles", titles.as_str()),
+        ("prop", "imageinfo|categories"),
+        ("iiprop", "timestamp|user|url|size|sha1|extmetadata"),
+        ("iiextmetadatamultilang", "1"),
+        ("iiextmetadatafilter", EXTMETADATA),
+        ("cllimit", "max"),
+    ];
+    thumb_params(&mut params, &width, &height);
+    let json = mediawiki::api(http, &commons, &params).await?;
+    if json.get("continue").is_some() {
+        return Ok(None);
+    }
+    let mut pages: HashMap<String, &Value> = HashMap::new();
+    for page in json["query"]["pages"].as_array().into_iter().flatten() {
+        if let Some(title) = page["title"].as_str() {
+            pages.insert(mediawiki::file_title(title), page);
+        }
+    }
+    let mut files = Vec::with_capacity(images.len());
+    for image in images {
+        let Some(page) = pages.get(&mediawiki::file_title(&format!("File:{image}"))) else {
+            return Ok(None);
+        };
+        let Some(info) = page["imageinfo"][0].as_object() else {
+            files.push(None);
+            continue;
+        };
+        files.push(Some(File {
+            info: info.clone(),
+            versions: vec![],
+            categories: page_categories(page),
+            page_id: page["pageid"].as_u64(),
+            entity: None,
+        }));
+    }
+    Ok(Some(files))
+}
+
+/// One request per file, concurrently, for the options whose responses are too
+/// large to batch.
+async fn fetch_each(
+    http: &reqwest::Client,
+    images: &[String],
+    options: &Arc<Options>,
+) -> anyhow::Result<Vec<Option<File>>> {
+    let mut fetches = tokio::task::JoinSet::new();
+    for (index, image) in images.iter().enumerate() {
+        let (http, image, options) = (http.clone(), image.clone(), options.clone());
+        fetches.spawn(async move { (index, fetch(&http, &image, &options).await) });
+    }
+    let mut results = Vec::with_capacity(images.len());
+    while let Some(result) = fetches.join_next().await {
+        let (index, file) = result.map_err(|error| anyhow::anyhow!("task join: {error}"))?;
+        results.push((index, file?));
+    }
+    results.sort_by_key(|(index, _)| *index);
+    Ok(results.into_iter().map(|(_, file)| file).collect())
+}
+
+/// Batches `imageinfo` requests; falls back to one per file when a group needs
+/// continuation, so the category lists stay complete.
+async fn fetch_many(
+    http: &reqwest::Client,
+    images: &[String],
+    options: &Arc<Options>,
+) -> anyhow::Result<Vec<Option<File>>> {
+    let mut files = Vec::with_capacity(images.len());
+    for chunk in images.chunks(IMAGEINFO_BATCH) {
+        match fetch_group(http, chunk, options).await? {
+            Some(group) => files.extend(group),
+            None => {
+                for image in chunk {
+                    files.push(fetch(http, image, options).await?);
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Structured-data entities for all files, in batches of 50 ids.
+async fn attach_entities(http: &reqwest::Client, files: &mut [Option<File>], sdc: bool) -> anyhow::Result<()> {
+    if !sdc {
+        return Ok(());
+    }
+    let commons = Wiki::commons();
+    let ids: Vec<(usize, String)> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(index, file)| file.as_ref().and_then(|file| file.page_id).map(|id| (index, format!("M{id}"))))
+        .collect();
+    for chunk in ids.chunks(50) {
+        let ids = chunk.iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>().join("|");
+        let json = mediawiki::api(http, &commons, &[("action", "wbgetentities"), ("ids", ids.as_str())]).await?;
+        for (index, id) in chunk {
+            let entity = json["entities"].get(id.as_str()).filter(|entity| entity.get("missing").is_none()).cloned();
+            if let Some(file) = files[*index].as_mut() {
+                file.entity = entity;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn thumb_params<'a>(params: &mut Vec<(&'a str, &'a str)>, width: &'a Option<String>, height: &'a Option<String>) {
@@ -729,6 +846,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn page_categories_drop_the_namespace() {
+        let page = json!({"categories": [{"title": "Category:A B"}, {"title": "Category:C"}]});
+        assert_eq!(page_categories(&page), ["A B", "C"]);
+    }
+
     const LICENSE_PAGE_TEXT: &str = "Intro\n== Ignore categories ==\n* Media_with locations\n\n\
         == License data ==\n* explanation\n=== CC-BY-2.5 ===\n;full_name:Creative Commons Attribution V2.5\n\
         ;attribute_author:1\n;license_info_url:http://creativecommons.org/licenses/by/2.5/\n\
@@ -818,6 +941,7 @@ mod tests {
             info: info.as_object().unwrap().clone(),
             versions: vec![],
             categories: vec!["CC-BY-SA-2.5".into(), "Self-published work".into(), "Yarra River".into()],
+            page_id: None,
             entity: None,
         };
         let options = Options {
