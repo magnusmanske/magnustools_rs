@@ -16,10 +16,7 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 ## P3 — Performance
 
 ### Algorithmic / N+1
-- `file_siblings.rs:238-244`: 2 queries per category, up to 200 categories, so up to 400 round trips. Fix: batch with `UNION ALL`, or lower `MAX_CATEGORIES`.
 - `commonsapi.rs:95-101, 193-251`: 1 `imageinfo` request + 1 `wbgetentities` request per image (up to 50 each). Both APIs accept 50 titles or ids per call.
-- `terminator/query.rs:108, 115`: `SHOW TABLES LIKE` and a probe `SELECT 1` before every query. Fix: run the query, and map MySQL error 1146 to the note.
-- `buggregator/update/mod.rs:360-410` (`ToolMatcher::find`): one regex per tool for each text. Fix: a single `RegexSet` or Aho-Corasick pass.
 
 ### Repeated work that should be cached or skipped
 - `terminator/query.rs:141-156`: with `present` set, non-game requests (and every Next/Prev page) still load 5,000 rows and run 5 WDQS queries. Fix: cache per parameter set.
@@ -28,5 +25,4 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 ### Sequential I/O that should be concurrent (bounded)
 - `multidesc.rs:189-207` (a language-link chain, up to 100 calls).
 - `missingtopics.rs:318-322, 489-497`: `template_links_of` ignores `QUERY_BUDGET`.
-- `wiki_todo.rs` random mode: up to about 70 upstream calls per request. Draw all random titles in one call, and lower `MAX_LINKS`.
 
