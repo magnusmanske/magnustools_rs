@@ -69,6 +69,16 @@ pub fn file_title(input: &str) -> String {
     crate::wiki::ucfirst(&input.trim().replace(' ', "_")).into_owned()
 }
 
+/// `Category:Some name` => `Some_name`, as the database has it.
+pub fn category_title(input: &str) -> String {
+    let input = input.trim();
+    let without_prefix = match input.get(..9) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("category:") => input.get(9..).unwrap_or_default(),
+        _ => input,
+    };
+    crate::wiki::ucfirst(&without_prefix.replace(' ', "_")).into_owned()
+}
+
 /// The key that matches an API title to a requested one: spaces for
 /// underscores, and the first letter in upper case.
 pub(crate) fn title_key(title: &str) -> String {

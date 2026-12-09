@@ -2,12 +2,12 @@
 //! ("Bad Boys"), or how long their description pages have been left alone
 //! ("Bad Old Ones").
 
-use crate::mediawiki::{self, Api};
+use crate::mediawiki::{self, Api, category_title};
 use crate::regex;
 use crate::replicas::{db_title, display_title, select_in};
 use crate::state::AppState;
 use crate::web::{AppError, Params, render};
-use crate::wiki::{COMMONS_PROJECT, DEFAULT_LANGUAGE_DE, DEFAULT_PROJECT, Wiki, ucfirst, wiki_urlencode};
+use crate::wiki::{COMMONS_PROJECT, DEFAULT_LANGUAGE_DE, DEFAULT_PROJECT, Wiki, wiki_urlencode};
 use askama::Template;
 use axum::extract::State;
 use axum::response::Html;
@@ -177,16 +177,6 @@ fn text_or(value: &str, default: &str) -> String {
         true => default.to_string(),
         false => value.to_string(),
     }
-}
-
-/// `Category:Some name` => `Some_name`, as the database has it.
-fn category_title(input: &str) -> String {
-    let input = input.trim();
-    let without_prefix = match input.get(..9) {
-        Some(prefix) if prefix.eq_ignore_ascii_case("category:") => input.get(9..).unwrap_or_default(),
-        _ => input,
-    };
-    ucfirst(&without_prefix.replace(' ', "_")).into_owned()
 }
 
 fn min_days(value: Option<&str>) -> u32 {

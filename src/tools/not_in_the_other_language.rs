@@ -1,10 +1,11 @@
 //! `not-in-the-other-language.php`: Wikidata items with a page on one wiki
 //! but not on another, optionally limited to a category tree or a PagePile.
 
+use crate::mediawiki::category_title;
 use crate::replicas::{display_title, select_in};
 use crate::state::AppState;
 use crate::web::{AppError, Pager, Params, render};
-use crate::wiki::{DEFAULT_LANGUAGE, DEFAULT_LANGUAGE_DE, WIKIPEDIA_PROJECT, Wiki, ucfirst};
+use crate::wiki::{DEFAULT_LANGUAGE, DEFAULT_LANGUAGE_DE, WIKIPEDIA_PROJECT, Wiki};
 use askama::Template;
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -71,15 +72,6 @@ fn project_family(project: &str) -> Result<&'static str, AppError> {
 }
 
 /// `Category:Some name` => `Some_name`, as the database has it.
-fn category_title(input: &str) -> String {
-    let input = input.trim();
-    let without_prefix = match input.get(..9) {
-        Some(prefix) if prefix.eq_ignore_ascii_case("category:") => input.get(9..).unwrap_or_default(),
-        _ => input,
-    };
-    ucfirst(&without_prefix.replace(' ', "_")).into_owned()
-}
-
 fn parse_start(value: Option<&str>) -> usize {
     // There are never more rows than `MAX_OUTPUT`, so a larger start is clamped.
     crate::web::bounded(value, 0, 0, MAX_OUTPUT)
