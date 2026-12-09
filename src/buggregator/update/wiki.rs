@@ -10,6 +10,7 @@ use crate::mediawiki;
 use crate::state::AppState;
 use crate::wiki::{Wiki, wiki_urlencode};
 use anyhow::Result;
+use std::collections::{HashMap, HashSet};
 use wikimisc::mysql_async::Conn;
 use wikimisc::mysql_async::prelude::Queryable;
 
@@ -28,6 +29,7 @@ pub(super) async fn from_wiki_pages(
     tools: &ToolMatcher,
     all_modes: bool,
 ) -> Result<()> {
+    ensure_section_column(conn).await?;
     let query = if all_modes {
         "SELECT id, wiki, page, tool_hint, mode FROM wiki_page"
     } else {
@@ -54,7 +56,19 @@ pub(super) async fn from_wiki_pages(
             "PAGE" => vec![(page_label(&page, &text), text.clone())],
             _ => sections(&text),
         };
+        // The Nth section with a given heading; duplicate headings are separate issues.
+        let mut occurrences: HashMap<String, u32> = HashMap::new();
+        // Issues still represented by a section on this page; the others close.
+        let mut seen: HashSet<u64> = HashSet::new();
         for (label, wikitext) in sections {
+            let section = if mode == "PAGE" {
+                0
+            } else {
+                let count = occurrences.entry(label.clone()).or_insert(0);
+                let section = *count;
+                *count += 1;
+                section
+            };
             let lower_label = label.to_lowercase();
             if mode == "TOOL_SECTIONS" && IGNORED_SECTION_PREFIXES.iter().any(|prefix| lower_label.starts_with(prefix))
             {
@@ -90,8 +104,8 @@ pub(super) async fn from_wiki_pages(
                 conn.exec_first(
                     "SELECT issue.id, issue.status, DATE_FORMAT(issue.date_last, '%Y-%m-%d %H:%i:%s'), wiki_issue.wikitext
                      FROM issue JOIN wiki_issue ON issue_id=issue.id
-                     WHERE site='WIKI' AND label=? AND wiki_page_id=?",
-                    (db_label(&label), page_id),
+                     WHERE site='WIKI' AND label=? AND wiki_page_id=? AND section=?",
+                    (db_label(&label), page_id, section),
                 )
                 .await?
             };
@@ -99,7 +113,9 @@ pub(super) async fn from_wiki_pages(
             let url = if mode == "PAGE" {
                 format!("https://{}/wiki/{}", wiki.host(), wiki_urlencode(&page))
             } else {
-                format!("https://{}/wiki/{}#{}", wiki.host(), wiki_urlencode(&page), wiki_urlencode(&label))
+                // Duplicate headings get `_2`, `_3`, … anchors, as MediaWiki numbers them.
+                let anchor = if section == 0 { label.clone() } else { format!("{label}_{}", section + 1) };
+                format!("https://{}/wiki/{}#{}", wiki.host(), wiki_urlencode(&page), wiki_urlencode(&anchor))
             };
             let issue = NewIssue {
                 url: db_url(&url),
@@ -115,6 +131,7 @@ pub(super) async fn from_wiki_pages(
             };
             match known {
                 Some((issue_id, status, old_last, stored)) => {
+                    seen.insert(issue_id);
                     // Nothing changed since the last run; no need to rewrite it.
                     if stored == wikitext {
                         continue;
@@ -125,16 +142,53 @@ pub(super) async fn from_wiki_pages(
                 None => {
                     let mut tx = conn.start_transaction(Default::default()).await?;
                     let issue_id = create_issue(&mut tx, &issue).await?;
+                    seen.insert(issue_id);
                     tx.exec_drop(
-                        "INSERT INTO wiki_issue (wiki_page_id, issue_id, wikitext) VALUES (?, ?, ?)
+                        "INSERT INTO wiki_issue (wiki_page_id, section, issue_id, wikitext) VALUES (?, ?, ?, ?)
                          ON DUPLICATE KEY UPDATE wikitext=VALUES(wikitext)",
-                        (page_id, issue_id, &wikitext),
+                        (page_id, section, issue_id, &wikitext),
                     )
                     .await?;
                     tx.commit().await?;
                 }
             }
         }
+        close_removed_sections(conn, page_id, &seen).await?;
+    }
+    Ok(())
+}
+
+/// Issues on a page whose section has gone (archived or removed) are closed.
+async fn close_removed_sections(conn: &mut Conn, page_id: u64, seen: &HashSet<u64>) -> Result<()> {
+    let known: Vec<u64> = conn
+        .exec(
+            "SELECT issue.id FROM issue JOIN wiki_issue ON issue_id=issue.id
+             WHERE site='WIKI' AND wiki_issue.wiki_page_id=? AND issue.status='OPEN'",
+            (page_id,),
+        )
+        .await?;
+    for issue_id in known.into_iter().filter(|issue_id| !seen.contains(issue_id)) {
+        issues::set_status(conn, issue_id, "CLOSED", MAINTAINER).await?;
+    }
+    Ok(())
+}
+
+/// Adds `wiki_issue.section` on an existing database. Safe to run repeatedly.
+async fn ensure_section_column(conn: &mut Conn) -> Result<()> {
+    let exists: Option<(String,)> = conn
+        .exec_first(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='wiki_issue' AND COLUMN_NAME='section'",
+            (),
+        )
+        .await?;
+    if exists.is_none() {
+        conn.query_drop(
+            "ALTER TABLE wiki_issue
+               ADD COLUMN section int(10) unsigned NOT NULL DEFAULT 0 AFTER wiki_page_id,
+               ADD KEY page_section (wiki_page_id, section)",
+        )
+        .await?;
     }
     Ok(())
 }

@@ -272,11 +272,13 @@ CREATE TABLE `user_issue` (
 CREATE TABLE `wiki_issue` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `wiki_page_id` int(11) unsigned NOT NULL,
+  `section` int(10) unsigned NOT NULL DEFAULT 0 COMMENT 'which of the same-named sections on the page',
   `issue_id` int(11) unsigned NOT NULL,
   `wikitext` mediumtext NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `issue_id` (`issue_id`),
   KEY `wiki_page_id` (`wiki_page_id`),
+  KEY `page_section` (`wiki_page_id`,`section`),
   CONSTRAINT `wiki_issue_ibfk_1` FOREIGN KEY (`wiki_page_id`) REFERENCES `wiki_page` (`id`),
   CONSTRAINT `wiki_issue_ibfk_2` FOREIGN KEY (`issue_id`) REFERENCES `issue` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
