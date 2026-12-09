@@ -31,8 +31,8 @@ const MAX_DEPTH: u32 = 30;
 const MAX_PAGES: usize = 400_000;
 /// Missing articles kept (the most wanted); wiki text and JSON may show this many.
 const MAX_RESULTS: usize = 50_000;
-/// Time for the replica work before returning what is done. The request
-/// timeout is 300 s, so leave room for the existence and template checks.
+/// Time for the bounded replica work; the request timeout is 300 s, leaving
+/// room for the single-query existence check.
 const QUERY_BUDGET: Duration = Duration::from_secs(200);
 /// Pages per counting query; larger batches save round trips on huge trees.
 const COUNT_BATCH: usize = 10_000;
@@ -302,27 +302,45 @@ pub async fn handler(
 async fn results(state: &AppState, wiki: &Wiki, source: &Source, options: &Options) -> Result<Results, AppError> {
     let min_links = options.min_links();
     let deadline = Instant::now() + QUERY_BUDGET;
-    let (linking, mut counts, pages_truncated, counts_capped, timed_out) = match source {
-        Source::Article(id) => {
-            let mut conn = state.replicas.conn(wiki, &["pagelinks", "linktarget"]).await?;
-            let links: Vec<String> = select_in(&mut conn, LINKS_FROM, "", &[], std::slice::from_ref(id)).await?;
-            let red = without_existing(state, wiki, links).await?;
-            (vec![*id], state.replicas.link_counts(wiki, &red, true).await?, false, false, false)
-        }
-        Source::Category { name, depth } => {
-            let (ids, truncated) = page_ids_in_tree(state, wiki, name, *depth, deadline).await?;
-            let Counts { counts, capped, timed_out } = counts_from(state, wiki, &ids, MAX_RESULTS, deadline).await?;
-            (ids, counts, truncated, capped, timed_out)
+    // Both the counting and the template lookup only need the page IDs, so
+    // they share the query budget and run at the same time.
+    let (linking, pages_truncated) = match source {
+        Source::Article(id) => (vec![*id], false),
+        Source::Category { name, depth } => page_ids_in_tree(state, wiki, name, *depth, deadline).await?,
+    };
+    let counting = async {
+        let counts = match source {
+            Source::Article(id) => {
+                let mut conn = state.replicas.conn(wiki, &["pagelinks", "linktarget"]).await?;
+                let links: Vec<String> = select_in(&mut conn, LINKS_FROM, "", &[], std::slice::from_ref(id)).await?;
+                let red = without_existing(state, wiki, links).await?;
+                Counts { counts: state.replicas.link_counts(wiki, &red, true).await?, capped: false, timed_out: false }
+            }
+            Source::Category { .. } => counts_from(state, wiki, &linking, MAX_RESULTS, deadline).await?,
+        };
+        Ok::<_, anyhow::Error>(counts)
+    };
+    let templates = async {
+        if options.skip_template_links {
+            template_links_of(state, wiki, &linking, deadline).await
+        } else {
+            Ok(Some(HashSet::new()))
         }
     };
+    let (Counts { mut counts, capped: counts_capped, mut timed_out }, in_templates) =
+        tokio::try_join!(counting, templates)?;
     counts.retain(|_, n| *n >= min_links);
-    let mut template_links = 0;
-    if options.skip_template_links {
-        let in_templates = template_links_of(state, wiki, &linking).await?;
-        let before = counts.len();
-        counts.retain(|title, _| !in_templates.contains(title));
-        template_links = before - counts.len();
-    }
+    let template_links = match in_templates {
+        Some(in_templates) => {
+            let before = counts.len();
+            counts.retain(|title, _| !in_templates.contains(title));
+            before - counts.len()
+        }
+        None => {
+            timed_out = true;
+            0
+        }
+    };
     let mut wanted: Vec<Wanted> = ranked(counts)
         .into_iter()
         .map(|(name, links)| Wanted {
@@ -487,15 +505,30 @@ fn number<T: std::str::FromStr>(value: &Option<String>) -> Option<T> {
     value.as_deref().and_then(|s| s.trim().parse().ok())
 }
 
-/// Article titles linked from the templates the pages use.
-async fn template_links_of(state: &AppState, wiki: &Wiki, pages: &[u64]) -> anyhow::Result<HashSet<String>> {
+/// Article titles linked from the templates the pages use. `None` if the
+/// query budget ran out before the lookup finished.
+async fn template_links_of(
+    state: &AppState,
+    wiki: &Wiki,
+    pages: &[u64],
+    deadline: Instant,
+) -> anyhow::Result<Option<HashSet<String>>> {
+    if Instant::now() >= deadline {
+        return Ok(None);
+    }
     let mut conn = state.replicas.conn(wiki, &["templatelinks", "pagelinks", "linktarget"]).await?;
     let sql = "SELECT DISTINCT lt_title FROM templatelinks JOIN linktarget ON tl_target_id=lt_id
         WHERE lt_namespace=10 AND tl_from IN";
     let templates: Vec<String> = select_in(&mut conn, sql, "", &[], pages).await?;
+    if Instant::now() >= deadline {
+        return Ok(None);
+    }
     let template_ids = page_ids(state, wiki, NS_TEMPLATE, &templates).await?;
+    if Instant::now() >= deadline {
+        return Ok(None);
+    }
     let links: Vec<String> = select_in(&mut conn, LINKS_FROM, "", &[], &template_ids).await?;
-    Ok(links.into_iter().collect())
+    Ok(Some(links.into_iter().collect()))
 }
 
 /// The query string that runs this again.

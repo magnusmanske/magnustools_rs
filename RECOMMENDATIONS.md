@@ -16,6 +16,4 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 ### Repeated work that should be cached or skipped
 - `random_out_of_sight.rs:93-100`: `ORDER BY RAND()` over the full set on every request.
 
-### Sequential I/O that should be concurrent (bounded)
-- `missingtopics.rs:318-322, 489-497`: `template_links_of` ignores `QUERY_BUDGET`.
 
