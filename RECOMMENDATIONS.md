@@ -6,8 +6,6 @@ Each section is roughly sorted by impact, most important first. Line numbers ref
 ## P1 — Security and unbounded public requests
 
 ### Security
-- **Wiki-editable HTML rendered with `|safe`**:
-  - `cas.rs` / `isin.rs`: the config page is a user subpage, which anyone can create on wikis where it doesn't exist yet. Its rendered HTML then appears on the toolforge origin, which enables phishing-style content. Consider extracting only the links.
 - `src/tools/logger.rs:62-105`: the public, CORS-`*` endpoint creates `logging_tools` rows for any tool name, so the table can be grown without limit. Fix: accept known tools only.
 
 ### Unbounded work per public request
