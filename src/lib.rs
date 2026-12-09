@@ -28,6 +28,7 @@ pub(crate) fn regex(pattern: &str) -> Regex {
 
 pub mod buggregator;
 pub mod cache;
+pub mod concurrent;
 pub mod config;
 pub mod jobs;
 pub mod mediawiki;

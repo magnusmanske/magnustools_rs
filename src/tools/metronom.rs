@@ -1,5 +1,6 @@
 //! `metronom.php`: page views in one month of the articles a user created.
 
+use crate::concurrent;
 use crate::replicas::format_date;
 use crate::state::AppState;
 use crate::web::{AppError, Params, render, thousands};
@@ -13,7 +14,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::task::JoinSet;
 use tokio::time::Instant;
 use wikimisc::http::HttpRetryPolicy;
 use wikimisc::mysql_async::prelude::Queryable;
@@ -117,28 +117,22 @@ async fn results(
 
     let project = wiki.host().trim_end_matches(".org").to_string();
     let titles: Vec<String> = articles.iter().map(|a| a.title.clone()).collect();
+    let (http, first_day, last_day) = (state.http.clone(), month.first_day(), month.last_day());
     let mut views_by_title = HashMap::new();
-    for chunk in titles.chunks(PARALLEL_REQUESTS) {
-        if Instant::now() >= deadline {
-            break;
-        }
-        let mut requests = JoinSet::new();
-        for title in chunk {
+    for (title, views) in concurrent::map(titles, PARALLEL_REQUESTS, |title| {
+        let (http, project, first_day, last_day) = (http.clone(), project.clone(), first_day.clone(), last_day.clone());
+        async move {
             let url = format!(
-                "{PAGEVIEWS_API}/{project}/all-access/user/{}/monthly/{}/{}",
-                percent_encode(title),
-                month.first_day(),
-                month.last_day()
+                "{PAGEVIEWS_API}/{project}/all-access/user/{}/monthly/{first_day}/{last_day}",
+                percent_encode(&title)
             );
-            let (http, title) = (state.http.clone(), title.clone());
-            requests.spawn(async move {
-                let views = tokio::time::timeout_at(deadline, views(&http, &url)).await.ok().flatten();
-                (title, views)
-            });
+            let views = tokio::time::timeout_at(deadline, views(&http, &url)).await.ok().flatten();
+            (title, views)
         }
-        while let Some(Ok((title, views))) = requests.join_next().await {
-            views_by_title.insert(title, views);
-        }
+    })
+    .await
+    {
+        views_by_title.insert(title, views);
     }
     for article in &mut articles {
         article.views = views_by_title.remove(&article.title).flatten();

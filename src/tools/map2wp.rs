@@ -2,6 +2,7 @@
 //! biographies that have no Wikipedia link yet.
 
 use super::dnb;
+use crate::concurrent;
 use crate::mediawiki;
 use crate::regex;
 use crate::state::AppState;
@@ -14,7 +15,6 @@ use regex::Regex;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
-use tokio::task::JoinSet;
 
 const TITLE: &str = "Map DNB to Wikipedia";
 const DEFAULT_SET: &str = "dnb00";
@@ -225,36 +225,19 @@ async fn check_pages(
 ) -> (Vec<Row>, usize) {
     let mut rows = Vec::with_capacity(pages.len());
     let mut failed = 0;
-    let mut tasks = JoinSet::new();
-    let mut pages = pages.into_iter();
-    let mut in_flight = 0;
-    loop {
-        while in_flight < CONCURRENCY {
-            let Some(page) = pages.next() else {
-                break;
-            };
-            let state = state.clone();
-            let wikisource = wikisource.clone();
-            let wikipedia = wikipedia.clone();
-            tasks.spawn(async move { check_page(&state, &wikisource, &wikipedia, set, page).await });
-            in_flight += 1;
-        }
-        if in_flight == 0 {
-            break;
-        }
-        match tasks.join_next().await {
-            Some(Ok(Ok(row))) => rows.push(row),
-            Some(Ok(Err(error))) => {
+    let results = concurrent::map(pages, CONCURRENCY, |page| {
+        let (state, wikisource, wikipedia) = (state.clone(), wikisource.clone(), wikipedia.clone());
+        async move { check_page(&state, &wikisource, &wikipedia, set, page).await }
+    })
+    .await;
+    for result in results {
+        match result {
+            Ok(row) => rows.push(row),
+            Err(error) => {
                 tracing::warn!("map2wp: {error}");
                 failed += 1;
             }
-            Some(Err(error)) => {
-                tracing::warn!("map2wp task: {error}");
-                failed += 1;
-            }
-            None => break,
         }
-        in_flight -= 1;
     }
     (rows, failed)
 }
