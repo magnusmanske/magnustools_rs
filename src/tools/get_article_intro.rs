@@ -40,7 +40,7 @@ pub async fn handler(
         let page = Page { title: "Get article intro", language: request.language, project: request.project };
         return Ok(render(&page)?.into_response());
     }
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let text = mediawiki::page_wikitext(&state.http, &wiki, &request.title).await?.unwrap_or_default();
     let language = request.language.trim().to_lowercase();
     let intro = dewikify(initial_paragraph(&text, &language), &language);

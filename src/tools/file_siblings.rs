@@ -63,12 +63,6 @@ pub struct Request {
     uselang: Option<String>,
 }
 
-impl Request {
-    fn project(&self) -> String {
-        crate::wiki::effective_project(&self.language, self.project.as_deref())
-    }
-}
-
 fn flag(value: Option<&str>) -> bool {
     crate::web::php_bool_str(value)
 }
@@ -112,14 +106,17 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     Params(request): Params<Request>,
 ) -> Result<Response, AppError> {
-    let project = request.project();
     let file = file_title(&request.file);
     let mode = request.mode.as_deref().unwrap_or("html");
     let uselang = request.uselang.as_deref().filter(|l| crate::wiki::is_language_code(l)).unwrap_or_default();
+    let wiki = Wiki::from_params(&request.language, request.project.as_deref().unwrap_or_default());
     let mut page = Page {
         title: "File siblings",
         request: &request,
-        project: project.clone(),
+        project: wiki
+            .as_ref()
+            .map(|wiki| wiki.project().to_string())
+            .unwrap_or_else(|_| request.project.clone().unwrap_or_default()),
         file: file.clone(),
         sections: vec![],
         truncated: false,
@@ -129,8 +126,8 @@ pub async fn handler(
     if file.is_empty() {
         return Ok(render(&page)?.into_response());
     }
-    let wiki = match crate::wiki::wiki_and_project(&request.language, request.project.as_deref()) {
-        Ok((_, _, wiki)) => wiki,
+    let wiki = match wiki {
+        Ok(wiki) => wiki,
         Err(e) => {
             page.error = Some(format!("Not a wiki: {e}."));
             return Ok(render(&page)?.into_response());
@@ -197,16 +194,12 @@ async fn load(state: &AppState, wiki: &Wiki, request: &Request, file: &str) -> R
 }
 
 fn ignored_categories(wiki: &Wiki) -> Vec<String> {
-    let key = format!("{}.{}", wiki.dbname().trim_end_matches("wiki"), project_of(wiki));
+    let key = format!("{}.{}", wiki.dbname().trim_end_matches("wiki"), wiki.project());
     IGNORED_CATEGORIES
         .iter()
         .find(|(name, _)| *name == key)
         .map(|(_, categories)| categories.iter().map(|c| c.to_lowercase()).collect())
         .unwrap_or_default()
-}
-
-fn project_of(wiki: &Wiki) -> &'static str {
-    if wiki.host().contains(".wikimedia.org") { "wikimedia" } else { "wikipedia" }
 }
 
 struct CategoryRow {

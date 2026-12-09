@@ -71,7 +71,7 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     Params(request): Params<Request>,
 ) -> Result<Response, AppError> {
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let depth = sighting::depth(request.depth.as_deref(), DEFAULT_DEPTH);
     let rss_output = sighting::is_rss(request.mode.as_deref());
     let category = request.category.trim();

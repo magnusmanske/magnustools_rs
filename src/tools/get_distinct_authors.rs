@@ -51,7 +51,7 @@ pub async fn handler(
     if titles.is_empty() {
         return Ok(render(&Page { title: "Distinct authors", request: &request })?.into_response());
     }
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let mut conn = state.replicas.conn(&wiki, &["page", "revision", "actor"]).await?;
     let sql = "SELECT page_id FROM page WHERE page_namespace=0 AND page_title IN";
     let page_ids: Vec<u64> = select_in(&mut conn, sql, "", &[], &titles).await?;

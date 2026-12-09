@@ -113,7 +113,7 @@ pub async fn handler(
         return render(&page);
     };
     page.isin = isin.0.clone();
-    let wiki = Wiki::new(&page.language, &page.project)?;
+    let wiki = Wiki::from_params(&page.language, &page.project)?;
     let template = crate::tools::config_page::cached(&state, &wiki, CONFIG_PAGE).await?;
     match template.as_deref() {
         Some(html) => {

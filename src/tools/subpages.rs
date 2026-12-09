@@ -64,7 +64,7 @@ pub async fn handler(
 }
 
 async fn results(state: &AppState, request: &Request, selected: i64) -> Result<Results, AppError> {
-    let wiki = Wiki::new(&request.lang, &request.family)?;
+    let wiki = Wiki::from_params(&request.lang, &request.family)?;
     let api = state.api(&wiki).await?;
     let parsed = mediawiki::Title::new_from_full(&request.title, &api);
     let namespace = match (selected, parsed.namespace_id()) {

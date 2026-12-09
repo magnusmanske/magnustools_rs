@@ -104,8 +104,8 @@ async fn results(
     depth: u32,
     include_subpages: bool,
 ) -> Result<Results, AppError> {
-    let project = interwiki::project(&request.pr);
-    let wiki = Wiki::new(language, project)?;
+    let wiki = Wiki::from_params(language, &request.pr)?;
+    let project = wiki.project();
     let api = state.api(&wiki).await?;
     let template = match request.tpl.trim() {
         "" => None,

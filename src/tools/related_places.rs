@@ -77,7 +77,7 @@ pub async fn handler(
     if !NAMESPACES.iter().any(|(ns, _)| *ns == request.namespace) {
         return Err(AppError::BadRequest("Only articles and user pages can be checked.".to_string()));
     }
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let places = places(&state, &wiki, request.namespace, title).await?;
     let format = if request.kml.is_some() { "kml" } else { request.format.as_str() };
     Ok(match format {

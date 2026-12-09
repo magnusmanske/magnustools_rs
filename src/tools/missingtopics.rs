@@ -276,7 +276,7 @@ pub async fn handler(
     if !request.wants_results() {
         return Ok(render(&form(&request, options))?.into_response());
     }
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let Some(source) = Source::new(&state, &wiki, &request, &options).await? else {
         return Ok(render(&form(&request, options))?.into_response());
     };

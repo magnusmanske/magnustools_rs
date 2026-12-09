@@ -69,7 +69,7 @@ pub async fn handler(
     let results = match lines.is_empty() {
         true => None,
         false => {
-            let wiki = Wiki::new(&request.language, &request.project)?;
+            let wiki = Wiki::from_params(&request.language, &request.project)?;
             Some(results(&state, &wiki, &lines).await?)
         }
     };

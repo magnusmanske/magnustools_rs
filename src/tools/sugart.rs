@@ -95,9 +95,8 @@ async fn results(
     missing: &str,
     depth: u32,
 ) -> Result<Results, AppError> {
-    let project = interwiki::project(&request.pr);
-    let wiki = Wiki::new(language, project)?;
-    let missing_wiki = Wiki::new(missing, project)?;
+    let wiki = Wiki::from_params(language, &request.pr)?;
+    let missing_wiki = Wiki::from_params(missing, &request.pr)?;
     let api = state.api(&wiki).await?;
     let template = match request.tpl.trim() {
         "" => None,

@@ -109,7 +109,7 @@ async fn results(
     limit: u64,
     offset: u64,
 ) -> Result<Results, AppError> {
-    let wiki = Wiki::new(&request.lang, &request.family)?;
+    let wiki = Wiki::from_params(&request.lang, &request.family)?;
     let api = state.api(&wiki).await?;
     let mut conn = state.replicas.conn(&wiki, &["revision", "page", "actor", "comment"]).await?;
     let invert = request.invert;

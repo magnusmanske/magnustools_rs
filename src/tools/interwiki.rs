@@ -16,14 +16,6 @@ pub const MAX_CANDIDATES: usize = 20_000;
 /// The original tools offered categories one to three levels down.
 pub const MAX_DEPTH: u32 = 3;
 
-/// The old tools' project names; `wiki` is Wikipedia.
-pub fn project(project: &str) -> &str {
-    match project.trim() {
-        "wiki" => "wikipedia",
-        other => other,
-    }
-}
-
 /// A category or template name as the database has it: without a namespace
 /// prefix, with underscores, and with the first letter in upper case.
 pub fn db_title_without_namespace(input: &str, api: &Api) -> String {
@@ -75,12 +67,6 @@ pub fn template_condition(template: Option<&str>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn projects() {
-        assert_eq!(project("wiki"), "wikipedia");
-        assert_eq!(project(" wiktionary "), "wiktionary");
-    }
 
     #[test]
     fn depths_are_one_to_three() {

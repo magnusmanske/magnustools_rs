@@ -75,7 +75,7 @@ pub async fn handler(
 }
 
 async fn results(state: &AppState, request: &Request, limit: u64) -> Result<Results, AppError> {
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let start = Bound::parse(&request.timestamp, '0')?;
     let stop = Bound::parse(&request.timestamp_stop, '9')?;
     let category = request.category.trim();

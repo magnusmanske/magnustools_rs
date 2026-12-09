@@ -79,7 +79,7 @@ pub async fn handler(
 ) -> Result<Html<String>, AppError> {
     let out = number(request.out.as_deref(), DEFAULT_OUT, 1, MAX_OUT);
     let limit = number(request.limit.as_deref(), DEFAULT_LIMIT, 0, MAX_LIMIT);
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let run = request.doit.is_some() || request.out.is_some() || request.limit.is_some();
     let results = match run {
         true => Some(results(&state, &wiki, out, limit).await?),

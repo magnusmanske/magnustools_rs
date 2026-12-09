@@ -83,7 +83,7 @@ pub async fn handler(
     if request.category.trim().is_empty() || request.menu.is_some() {
         return render(&page);
     }
-    let wiki = match Wiki::new(&language, &project) {
+    let wiki = match Wiki::from_params(&language, &project) {
         Ok(wiki) => wiki,
         Err(e) => {
             page.error = Some(format!("Not a wiki: {e}."));

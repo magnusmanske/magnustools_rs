@@ -156,7 +156,7 @@ pub async fn handler(
         _ => None,
     };
     if let (Some(mode), false) = (mode, category.is_empty()) {
-        let wiki = Wiki::new(&form.language, &form.project)?;
+        let wiki = Wiki::from_params(&form.language, &form.project)?;
         match mode {
             Mode::BadBoys => bad_boys_results = Some(bad_boys(&state, &wiki, &category).await?),
             Mode::BadOldOnes => {

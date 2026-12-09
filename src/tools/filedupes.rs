@@ -163,7 +163,11 @@ pub async fn handler(
     Params(request): Params<Request>,
 ) -> Result<Html<String>, AppError> {
     let language = request.language.trim().to_lowercase();
-    let project = crate::wiki::effective_project(&language, request.project.as_deref());
+    let wiki = Wiki::from_params(&language, request.project.as_deref().unwrap_or_default());
+    let project = match &wiki {
+        Ok(wiki) => wiki.project().to_string(),
+        Err(_) => request.project.clone().unwrap_or_default(),
+    };
     let paging = request.paging();
     let mut page = Page {
         title: "File duplicates",
@@ -183,7 +187,7 @@ pub async fn handler(
     if request.doit.is_none() {
         return render(&page);
     }
-    let wiki = match Wiki::new(&language, &project) {
+    let wiki = match wiki {
         Ok(wiki) => wiki,
         Err(e) => {
             page.error = Some(format!("Not a wiki: {e}."));
@@ -203,7 +207,7 @@ pub async fn handler(
         }
     } else if !categories.is_empty() {
         page.categories = category_mode(&state, &wiki, &categories, &paging).await?;
-        page.next_url = Some(next_url(&request, &paging));
+        page.next_url = Some(next_url(&request, &wiki, &paging));
     } else {
         page.message = Some("Please give a user name or at least one category.".to_string());
     }
@@ -521,12 +525,12 @@ fn find_duplicate(text: &str) -> Option<String> {
     None
 }
 
-fn next_url(request: &Request, paging: &Paging) -> String {
+fn next_url(request: &Request, wiki: &Wiki, paging: &Paging) -> String {
     let offset = paging.offset + paging.limit;
     format!(
         "/filedupes/?language={}&project={}&category={}&startat={}&limit={}&offset={}&doit=1{}{}",
         percent_encode(&request.language),
-        percent_encode(&crate::wiki::effective_project(&request.language, request.project.as_deref())),
+        percent_encode(wiki.project()),
         percent_encode(&request.category),
         percent_encode(&paging.startat),
         paging.limit,
@@ -566,7 +570,7 @@ mod tests {
             doit: Some("1".into()),
         };
         let paging = request.paging();
-        assert_eq!(crate::wiki::effective_project(&request.language, request.project.as_deref()), "wikimedia");
+        assert_eq!(Wiki::from_params(&request.language, "").unwrap().project(), "wikimedia");
         assert_eq!(paging.limit, MAX_LIMIT);
         assert_eq!(paging.offset, 1);
         assert_eq!(paging.startat, "X");
@@ -613,7 +617,7 @@ mod tests {
         };
         let paging = Paging { limit: 25, offset: 1, startat: "X".into() };
         assert_eq!(
-            next_url(&request, &paging),
+            next_url(&request, &Wiki::commons(), &paging),
             "/filedupes/?language=commons&project=wikimedia&category=A%20B&startat=X&limit=25&offset=26&doit=1\
              &identicalsonly=1&showdesc=1"
         );

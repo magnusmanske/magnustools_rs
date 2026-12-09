@@ -54,7 +54,7 @@ pub async fn handler(
 }
 
 async fn results(state: &AppState, request: &Request) -> Result<Results, AppError> {
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let api = state.api(&wiki).await?;
     let title = Title::new_from_full(request.title.trim(), &api);
     let mut page = WikiPage::new(title.clone());

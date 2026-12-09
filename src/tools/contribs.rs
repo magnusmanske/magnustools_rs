@@ -93,7 +93,7 @@ fn users(input: &str) -> Vec<String> {
 }
 
 async fn results(state: &AppState, request: &Request, limit: u64, oldest_first: bool) -> Result<Results, AppError> {
-    let wiki = Wiki::new(&request.lang, &request.family)?;
+    let wiki = Wiki::from_params(&request.lang, &request.family)?;
     let api = state.api(&wiki).await?;
     let names = users(&request.users);
     let mut conn = state.replicas.conn(&wiki, &["actor", "revision", "page", "comment"]).await?;

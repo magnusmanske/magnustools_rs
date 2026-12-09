@@ -77,7 +77,7 @@ pub async fn handler(
         match Cas::parse(&page.cas) {
             None => page.error = Some(format!("“{}” is not a CAS registry number.", page.cas)),
             Some(cas) => {
-                let wiki = Wiki::new(&request.language, &request.project)?;
+                let wiki = Wiki::from_params(&request.language, &request.project)?;
                 let template = crate::tools::config_page::cached(&state, &wiki, TEMPLATE).await?;
                 match template.as_deref() {
                     Some(html) => page.links_html = Some(fill_in(html, &cas, &page.name)),

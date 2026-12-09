@@ -66,7 +66,7 @@ pub async fn article(
     if page.category.is_empty() {
         return Ok(render(&page)?.into_response());
     }
-    let wiki = Wiki::new(&request.lang, &request.family)?;
+    let wiki = Wiki::from_params(&request.lang, &request.family)?;
     match state.replicas.random_page_in_tree(&wiki, page.category, depth, 0).await? {
         Some(title) => Ok(redirect(&wiki.page_url(&title))),
         None => {

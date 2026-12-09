@@ -62,7 +62,7 @@ pub async fn handler(
 }
 
 async fn results(state: &AppState, request: &Request) -> Result<Results, AppError> {
-    let wiki = Wiki::new(&request.lang, &request.project)?;
+    let wiki = Wiki::from_params(&request.lang, &request.project)?;
     let tree = state.replicas.category_tree(&wiki, request.cat1.trim(), DEPTH).await?;
     let mut conn = state.replicas.conn(&wiki, CATEGORY_TABLES).await?;
     let sql = "SELECT page_title, lt_title FROM page

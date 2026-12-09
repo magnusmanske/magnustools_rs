@@ -54,7 +54,7 @@ pub async fn handler(
     if !is_language_code(&language) {
         return Err(AppError::BadRequest(format!("“{language}” is not a language code.")));
     }
-    let wiki = Wiki::new(&request.planguage, &request.project)?;
+    let wiki = Wiki::from_params(&request.planguage, &request.project)?;
     let category = format!("User_{language}-N");
     page.category_url = wiki.page_url(&format!("Category:{category}"));
 

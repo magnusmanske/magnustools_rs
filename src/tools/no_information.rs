@@ -119,7 +119,7 @@ pub async fn handler(
     let results = match wanted {
         false => None,
         true => {
-            let wiki = Wiki::new(&request.language, &request.project)?;
+            let wiki = Wiki::from_params(&request.language, &request.project)?;
             let scan = scan(&state, &wiki, &user, start, max).await?;
             Some(results(&wiki, &request, &user, max, scan))
         }

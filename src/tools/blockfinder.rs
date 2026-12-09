@@ -64,7 +64,7 @@ pub async fn handler(
         page.error = Some(format!("“{ip}” is not an IP address."));
         return render(&page);
     }
-    let wiki = Wiki::new(&request.lang, &request.family)?;
+    let wiki = Wiki::from_params(&request.lang, &request.family)?;
     page.results = Some(results(&state, &wiki, ip).await?);
     render(&page)
 }

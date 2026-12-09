@@ -90,7 +90,7 @@ async fn results(
     month: &Month,
     deadline: Instant,
 ) -> Result<Results, AppError> {
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let mut conn = state.replicas.conn(&wiki, &["page", "revision", "actor"]).await?;
     let created: Vec<(String, String)> = conn
         .exec(

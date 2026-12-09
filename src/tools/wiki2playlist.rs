@@ -62,7 +62,7 @@ pub async fn handler(
         let error = request.doit.is_some().then(|| "Enter a page or a category.".to_string());
         return Ok(render(&Page { title: "Wiki to playlist", request: &request, error })?.into_response());
     }
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let (files, name) = if !category.is_empty() {
         let depth = request.depth.trim().parse().unwrap_or(0).min(MAX_DEPTH);
         let files = mediawiki::category_files(&state.http, &wiki, category, depth, MAX_FILES).await?;

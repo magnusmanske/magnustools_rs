@@ -132,7 +132,7 @@ pub async fn handler(
 }
 
 async fn edit(state: &AppState, request: &Request, image: &str) -> Result<Edit, AppError> {
-    let wiki = Wiki::new(&request.language, &request.project)?;
+    let wiki = Wiki::from_params(&request.language, &request.project)?;
     let file = format!("File:{image}");
     let info = file_info(&state.http, &wiki, &file)
         .await?
