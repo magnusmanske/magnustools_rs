@@ -13,6 +13,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 use wikimisc::escape::html;
+use wikimisc::mysql_async::Params as DbParams;
 use wikimisc::mysql_async::Value as DbValue;
 use wikimisc::mysql_async::prelude::Queryable;
 
@@ -21,6 +22,9 @@ const THUMB_SIZE: u32 = 100;
 const MAX_GALLERIES: usize = 50;
 /// A file can be in very many categories; keep the page responsive.
 const MAX_CATEGORIES: usize = 200;
+/// Categories per neighbour query; enough to keep one query's SQL and
+/// parameters small, few enough to avoid one round trip per category.
+const NEIGHBOUR_BATCH: usize = 50;
 
 const IGNORED_CATEGORIES: &[(&str, &[&str])] = &[
     ("de.wikipedia", &["GFDL", "PD", "CC", "In SVG konvertieren", "Public-Domain", "Frei-Bild", "Bild-", "Wikipedia:"]),
@@ -227,14 +231,15 @@ async fn category_siblings(
         .await
         .map_err(anyhow::Error::from)?;
     let truncated = rows.len() > MAX_CATEGORIES;
+    let categories: Vec<CategoryRow> = rows
+        .into_iter()
+        .take(MAX_CATEGORIES)
+        .filter(|row| !is_ignored_category(&row.1, ignored))
+        .map(|row| CategoryRow { target: row.0, title: row.1, from: row.2, sortkey: row.3, timestamp: row.4 })
+        .collect();
+    let neighbours = neighbours(conn, &categories, by_date).await?;
     let mut result = vec![];
-    for row in rows.into_iter().take(MAX_CATEGORIES) {
-        if is_ignored_category(&row.1, ignored) {
-            continue;
-        }
-        let category = CategoryRow { target: row.0, title: row.1, from: row.2, sortkey: row.3, timestamp: row.4 };
-        let prev = neighbour(conn, &category, by_date, true).await?;
-        let next = neighbour(conn, &category, by_date, false).await?;
+    for (category, (prev, next)) in categories.into_iter().zip(neighbours) {
         if prev.is_none() && next.is_none() {
             continue;
         }
@@ -250,26 +255,55 @@ async fn category_siblings(
     Ok((result, truncated))
 }
 
-async fn neighbour(
+/// The nearest file before and after each target file, in one query per chunk
+/// of categories.
+async fn neighbours(
     conn: &mut wikimisc::mysql_async::Conn,
-    category: &CategoryRow,
+    categories: &[CategoryRow],
     by_date: bool,
-    before: bool,
-) -> Result<Option<String>, AppError> {
-    let (op, dir) = if before { ("<", "DESC") } else { (">", "ASC") };
+) -> Result<Vec<(Option<String>, Option<String>)>, AppError> {
     let column = if by_date { "cl_timestamp" } else { "cl_sortkey" };
-    let sql = format!(
-        "SELECT page_title FROM categorylinks JOIN page ON page_id=cl_from
-         WHERE cl_target_id=? AND cl_type='file' AND ({column} {op} ? OR ({column}=? AND cl_from {op} ?))
-         ORDER BY {column} {dir}, cl_from {dir} LIMIT 1"
-    );
-    let value =
-        if by_date { DbValue::from(category.timestamp.as_str()) } else { DbValue::from(category.sortkey.clone()) };
-    let row: Option<(String,)> = conn
-        .exec_first(sql, (category.target, value.clone(), value, category.from))
-        .await
-        .map_err(anyhow::Error::from)?;
-    Ok(row.map(|(title,)| title))
+    let mut result = Vec::with_capacity(categories.len());
+    for chunk in categories.chunks(NEIGHBOUR_BATCH) {
+        let mut sql = String::new();
+        let mut values = Vec::with_capacity(chunk.len() * 8);
+        for (index, category) in chunk.iter().enumerate() {
+            for (before, op, dir) in [("0", "<", "DESC"), ("1", ">", "ASC")] {
+                if !sql.is_empty() {
+                    sql.push_str(" UNION ALL ");
+                }
+                sql.push_str(&neighbour_sql(index, before, column, op, dir));
+                let value = if by_date {
+                    DbValue::from(category.timestamp.as_str())
+                } else {
+                    DbValue::from(category.sortkey.clone())
+                };
+                values.extend([DbValue::from(category.target), value.clone(), value, DbValue::from(category.from)]);
+            }
+        }
+        let rows: Vec<(u32, u8, String)> =
+            conn.exec(sql, DbParams::Positional(values)).await.map_err(anyhow::Error::from)?;
+        let mut pairs = vec![(None, None); chunk.len()];
+        for (index, before, title) in rows {
+            let slot = &mut pairs[index as usize];
+            match before {
+                0 => slot.0 = Some(title),
+                _ => slot.1 = Some(title),
+            }
+        }
+        result.extend(pairs);
+    }
+    Ok(result)
+}
+
+/// One branch of the neighbour query: the nearest file in one direction.
+fn neighbour_sql(index: usize, before: &str, column: &str, op: &str, dir: &str) -> String {
+    format!(
+        "(SELECT {index} AS i, {before} AS b, page_title \
+         FROM categorylinks JOIN page ON page_id=cl_from \
+         WHERE cl_target_id=? AND cl_type='file' AND ({column} {op} ? OR ({column}=? AND cl_from {op} ?)) \
+         ORDER BY {column} {dir}, cl_from {dir} LIMIT 1)"
+    )
 }
 
 async fn gallery_siblings(
@@ -451,6 +485,15 @@ mod tests {
         assert_eq!(file_title(" image:Some_file.jpg "), "Some_file.jpg");
         assert_eq!(file_title("Some file.jpg"), "Some_file.jpg");
         assert_eq!(file_title(""), "");
+    }
+
+    #[test]
+    fn neighbour_sql_keeps_its_wording_apart() {
+        let sql = neighbour_sql(3, "0", "cl_sortkey", "<", "DESC");
+        assert!(sql.starts_with("(SELECT 3 AS i, 0 AS b, page_title FROM categorylinks"));
+        assert!(sql.contains("page_id=cl_from WHERE"));
+        assert!(sql.contains("cl_sortkey < ?"));
+        assert!(sql.ends_with("ORDER BY cl_sortkey DESC, cl_from DESC LIMIT 1)"));
     }
 
     #[test]
