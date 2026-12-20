@@ -378,6 +378,15 @@ fn url_token(url: &str) -> Option<String> {
     (token.len() >= 8).then_some(token)
 }
 
+/// A tool name pattern with word-ish boundaries, not `\b`: tool names may
+/// start or end with punctuation (`what else?`), where `\b` never matches.
+/// The boundaries are ASCII classes: Unicode `\W` expands to a huge class in
+/// every pattern, and with the current tool count the set exceeds the regex
+/// size limit and fails to compile.
+fn tool_pattern(name: &str) -> String {
+    format!(r"(?i)(?:^|[^A-Za-z0-9_]){}(?:[^A-Za-z0-9_]|$)", regex::escape(name))
+}
+
 /// Recognises tools by name in a text: when exactly one (unambiguous) tool name occurs.
 struct ToolMatcher {
     matchers: RegexSet,
@@ -406,12 +415,7 @@ impl ToolMatcher {
                 continue;
             }
             let Some(id) = tool_ids.first().copied() else { continue };
-            // Word-ish boundaries, not `\b`: tool names may start or end with
-            // punctuation (`what else?`), where `\b` never matches.
-            let pattern = format!(r"(?i)(?:^|\W){}(?:\W|$)", regex::escape(&name));
-            if Regex::new(&pattern).is_err() {
-                continue;
-            }
+            let pattern = tool_pattern(&name);
             if active_ids.contains(&id) && !GENERIC_TOOL_NAMES.contains(&name.as_str()) {
                 strict_matchers.push(pattern.clone());
                 strict_ids.push(id);
@@ -630,6 +634,19 @@ mod tests {
     fn matcher_set(entries: &[(&str, u64)]) -> (RegexSet, Vec<u64>) {
         let patterns: Vec<&str> = entries.iter().map(|(pattern, _)| *pattern).collect();
         (RegexSet::new(patterns).unwrap(), entries.iter().map(|(_, id)| *id).collect())
+    }
+
+    #[test]
+    fn tool_patterns_match_punctuation_and_fit_the_set() {
+        let pattern = tool_pattern("what else?");
+        let re = Regex::new(&pattern).unwrap();
+        assert!(re.is_match("Use What else? now"));
+        assert!(re.is_match("what else?"));
+        assert!(!re.is_match("what elsesomething"));
+        assert!(!re.is_match("somethingwhat else?"));
+        // With Unicode `\W` boundaries, 500 patterns exceed the size limit.
+        let patterns: Vec<String> = (0..500).map(|i| tool_pattern(&format!("tool {i}"))).collect();
+        assert!(RegexSet::new(patterns).is_ok());
     }
 
     #[test]
