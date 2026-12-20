@@ -176,6 +176,8 @@ database and stop the web service and jobs, then run them in order:
    their `git_repo` rows (applied on the live tool database on 2026-11-25)
 8. `2026-11-25-dead-repos.sql` — removes gone/archived `git_repo` rows
    (applied on the live tool database on 2026-11-25)
+9. `2026-12-20-gnd-tool.sql` — `tool` and `git_repo` rows for the `gnd` crate
+   (applied on the live tool database on 2026-12-20)
 
 A database from before the 2026-11-10 cleanup has to lose its duplicate issues,
 users, texts and links before `2026-11-10-unique-keys.sql` can add the natural
