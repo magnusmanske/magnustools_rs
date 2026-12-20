@@ -36,6 +36,13 @@ const MAX_RESULTS: usize = 50_000;
 const QUERY_BUDGET: Duration = Duration::from_secs(200);
 /// Pages per counting query; larger batches save round trips on huge trees.
 const COUNT_BATCH: usize = 10_000;
+/// Pages per template lookup query.
+const TEMPLATE_BATCH: usize = 5_000;
+/// Templates per link lookup query; keeps the rows of one query small.
+const TEMPLATE_LINK_BATCH: usize = 500;
+/// Distinct templates kept for the link check; beyond this the tree is already
+/// returning partial results, and the check is skipped.
+const MAX_TEMPLATES: usize = 100_000;
 /// Missing articles in the HTML tables.
 const MAX_SHOWN: usize = 5_000;
 const LINKS_FROM: &str = "SELECT DISTINCT lt_title FROM pagelinks JOIN linktarget ON pl_target_id=lt_id
@@ -128,6 +135,14 @@ enum Source {
         name: String,
         depth: u32,
     },
+}
+
+/// The templates of a category tree's articles, or why they were not looked
+/// up.
+enum TemplateLinks {
+    Skipped,
+    TimedOut,
+    Templates(Vec<u64>),
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -322,24 +337,33 @@ async fn results(state: &AppState, wiki: &Wiki, source: &Source, options: &Optio
     };
     let templates = async {
         if options.skip_template_links {
-            template_links_of(state, wiki, &linking, deadline).await
-        } else {
-            Ok(Some(HashSet::new()))
+            return Ok::<_, anyhow::Error>(TemplateLinks::Skipped);
         }
+        Ok(match template_ids(state, wiki, &linking, deadline).await? {
+            Some(ids) => TemplateLinks::Templates(ids),
+            None => TemplateLinks::TimedOut,
+        })
     };
-    let (Counts { mut counts, capped: counts_capped, mut timed_out }, in_templates) =
+    let (Counts { mut counts, capped: counts_capped, mut timed_out }, templates) =
         tokio::try_join!(counting, templates)?;
     counts.retain(|_, n| *n >= min_links);
-    let template_links = match in_templates {
-        Some(in_templates) => {
-            let before = counts.len();
-            counts.retain(|title, _| !in_templates.contains(title));
-            before - counts.len()
-        }
-        None => {
+    let template_links = match templates {
+        TemplateLinks::Skipped => 0,
+        TemplateLinks::TimedOut => {
             timed_out = true;
             0
         }
+        TemplateLinks::Templates(ids) => match template_link_hits(state, wiki, &ids, &counts, deadline).await? {
+            Some(hits) => {
+                let before = counts.len();
+                counts.retain(|title, _| !hits.contains(title));
+                before - counts.len()
+            }
+            None => {
+                timed_out = true;
+                0
+            }
+        },
     };
     let mut wanted: Vec<Wanted> = ranked(counts)
         .into_iter()
@@ -505,30 +529,82 @@ fn number<T: std::str::FromStr>(value: &Option<String>) -> Option<T> {
     value.as_deref().and_then(|s| s.trim().parse().ok())
 }
 
-/// Article titles linked from the templates the pages use. `None` if the
-/// query budget ran out before the lookup finished.
-async fn template_links_of(
+/// Page IDs of the templates used by `pages`, or `None` if the query budget
+/// ran out.
+async fn template_ids(
     state: &AppState,
     wiki: &Wiki,
     pages: &[u64],
     deadline: Instant,
-) -> anyhow::Result<Option<HashSet<String>>> {
+) -> anyhow::Result<Option<Vec<u64>>> {
     if Instant::now() >= deadline {
         return Ok(None);
     }
-    let mut conn = state.replicas.conn(wiki, &["templatelinks", "pagelinks", "linktarget"]).await?;
+    let mut conn = state.replicas.conn(wiki, &["templatelinks", "linktarget"]).await?;
     let sql = "SELECT DISTINCT lt_title FROM templatelinks JOIN linktarget ON tl_target_id=lt_id
         WHERE lt_namespace=10 AND tl_from IN";
-    let templates: Vec<String> = select_in(&mut conn, sql, "", &[], pages).await?;
+    // Deduplicate as chunks arrive; common templates occur in every chunk,
+    // and one copy per chunk made the later lookups (and memory) far too large.
+    let mut templates: HashSet<String> = HashSet::new();
+    for chunk in pages.chunks(TEMPLATE_BATCH) {
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        templates.extend(select_in::<String, _>(&mut conn, sql, "", &[], chunk).await?);
+        if templates.len() > MAX_TEMPLATES {
+            return Ok(None);
+        }
+    }
+    if templates.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let titles: Vec<String> = templates.into_iter().collect();
+    let ids = page_ids(state, wiki, NS_TEMPLATE, &titles).await?;
     if Instant::now() >= deadline {
         return Ok(None);
     }
-    let template_ids = page_ids(state, wiki, NS_TEMPLATE, &templates).await?;
-    if Instant::now() >= deadline {
-        return Ok(None);
+    Ok(Some(ids))
+}
+
+/// Which of `candidates` are linked from the templates, or `None` if the query
+/// budget ran out. Only candidates are kept, and the link lookup returns
+/// target IDs rather than every linked title, so the many links of a large
+/// template set cannot grow memory here.
+async fn template_link_hits(
+    state: &AppState,
+    wiki: &Wiki,
+    template_ids: &[u64],
+    candidates: &HashMap<String, u64>,
+    deadline: Instant,
+) -> anyhow::Result<Option<HashSet<String>>> {
+    if template_ids.is_empty() || candidates.is_empty() {
+        return Ok(Some(HashSet::new()));
     }
-    let links: Vec<String> = select_in(&mut conn, LINKS_FROM, "", &[], &template_ids).await?;
-    Ok(Some(links.into_iter().collect()))
+    let mut conn = state.replicas.conn(wiki, &["linktarget", "pagelinks"]).await?;
+    let titles: Vec<String> = candidates.keys().cloned().collect();
+    let mut wanted: HashMap<u64, String> = HashMap::new();
+    for chunk in titles.chunks(TEMPLATE_BATCH) {
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        let sql = "SELECT lt_id, lt_title FROM linktarget WHERE lt_namespace=0 AND lt_title IN";
+        let rows: Vec<(u64, String)> = select_in(&mut conn, sql, "", &[], chunk).await?;
+        wanted.extend(rows);
+    }
+    let mut hits = HashSet::new();
+    for chunk in template_ids.chunks(TEMPLATE_LINK_BATCH) {
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        let sql = "SELECT DISTINCT pl_target_id FROM pagelinks WHERE pl_from IN";
+        let targets: Vec<u64> = select_in(&mut conn, sql, "", &[], chunk).await?;
+        for target in targets {
+            if let Some(title) = wanted.get(&target) {
+                hits.insert(title.clone());
+            }
+        }
+    }
+    Ok(Some(hits))
 }
 
 /// The query string that runs this again.

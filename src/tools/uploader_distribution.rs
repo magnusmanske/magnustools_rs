@@ -16,6 +16,8 @@ use std::sync::Arc;
 const NS_FILE: i64 = 6;
 const DEPTH: u32 = 12;
 const MAX_FILES: usize = 30_000;
+/// Files per category lookup; keeps the rows of one query small.
+const QUERY_BATCH: usize = 1_000;
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -83,13 +85,17 @@ async fn results(state: &AppState, request: &Request) -> Result<Results, AppErro
     let sql = "SELECT page_title, lt_title FROM page
         JOIN categorylinks ON cl_from=page_id JOIN linktarget ON cl_target_id=lt_id
         WHERE page_namespace=6 AND lt_namespace=14 AND page_title IN";
-    let pairs: Vec<(String, String)> = select_in(&mut conn, sql, "", &[], &files).await?;
-    // A file in several categories of the tree counts for the first.
+    // A file in several categories of the tree counts for the first. Process
+    // in batches and keep only that category, instead of all categories of
+    // every file in memory at once.
     let tree_categories: HashSet<&str> = tree.iter().map(String::as_str).collect();
     let mut category_of: HashMap<String, String> = HashMap::new();
-    for (file, category) in pairs {
-        if tree_categories.contains(category.as_str()) {
-            category_of.entry(file).or_insert(category);
+    for chunk in files.chunks(QUERY_BATCH) {
+        let pairs: Vec<(String, String)> = select_in(&mut conn, sql, "", &[], chunk).await?;
+        for (file, category) in pairs {
+            if tree_categories.contains(category.as_str()) {
+                category_of.entry(file).or_insert(category);
+            }
         }
     }
 
