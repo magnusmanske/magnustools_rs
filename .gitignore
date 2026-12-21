@@ -6,3 +6,4 @@ __pycache__/
 # Credentials: never commit
 *.ini
 *.cnf
+IMPROVEMENT_PLAN.md
