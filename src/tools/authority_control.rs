@@ -73,3 +73,24 @@ async fn viaf(http: &reqwest::Client, key: &str, id: &str) -> Answer {
         None => Answer { status: "VIAF did not answer".to_string(), result: Some(Value::Null) },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_and_answer_shapes() {
+        let request: Request = serde_urlencoded::from_str("query=viaf&key=A").unwrap();
+        assert_eq!(request.query.as_deref(), Some("viaf"));
+        assert_eq!(request.key, "A");
+        assert!(request.id.is_empty());
+        assert!(request.callback.is_none());
+        let empty: Request = serde_urlencoded::from_str("").unwrap();
+        assert!(empty.query.is_none() && empty.key.is_empty() && empty.id.is_empty());
+
+        let answer = Answer::status("OK");
+        assert_eq!(serde_json::to_value(&answer).unwrap(), json!({"status": "OK"}));
+        let with_result = Answer { status: "OK".into(), result: Some(Value::Null) };
+        assert_eq!(serde_json::to_value(&with_result).unwrap(), json!({"status": "OK", "result": null}));
+    }
+}

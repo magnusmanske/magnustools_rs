@@ -22,6 +22,14 @@ pub(super) async fn cached(state: &AppState, wiki: &Wiki, page: &str) -> Result<
     Ok(PAGES.get_or_fetch(key, async || mediawiki::page_html(&state.http, wiki, page).await).await?)
 }
 
+/// Sanitises `html` on a blocking thread, so a large wiki-edited page does
+/// not stall the async workers.
+pub(super) async fn sanitize_async(html: String) -> Result<String, AppError> {
+    wikimisc::blocking::run(move || sanitize(&html))
+        .await
+        .ok_or_else(|| AppError::Internal("sanitising the config page failed".into()))
+}
+
 /// What a config page may contribute: text structure, headings, lists, tables
 /// and http(s) links, but no styles, scripts, forms, images or event handlers.
 pub(super) fn sanitize(html: &str) -> String {

@@ -245,11 +245,9 @@ async fn bad_old_ones(
             true => Some(global_usage(state, chunk).await?),
             false => None,
         };
-        rows.extend(
-            chunk
-                .iter()
-                .filter_map(|file| old_row(wiki, category, file, &revisions, usage.as_ref(), min_days, old_only, now)),
-        );
+        rows.extend(chunk.iter().filter_map(|file| {
+            old_row(wiki, category, file, &revisions, usage.as_ref(), OldFilter { min_days, old_only, now })
+        }));
     }
 
     Ok(OldOnes {
@@ -329,16 +327,20 @@ async fn global_usage(state: &AppState, files: &[String]) -> Result<Usages, AppE
     Ok(usages)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct OldFilter {
+    min_days: u32,
+    old_only: bool,
+    now: i64,
+}
+
 fn old_row(
     wiki: &Wiki,
     category: &str,
     file: &str,
     revisions: &HashMap<RevisionKey, Revision>,
     usages: Option<&Usages>,
-    min_days: u32,
-    old_only: bool,
-    now: i64,
+    filter: OldFilter,
 ) -> Option<OldRow> {
     let file_url = wiki.page_url(&format!("File:{file}"));
     let edit_url = format!("{}?title={}&action=edit", wiki.index_url(), wiki_urlencode(&format!("File:{file}")));
@@ -361,8 +363,8 @@ fn old_row(
 
     let talk = revisions.get(&(NS_FILE_TALK, file.to_string()));
     let last = page.timestamp.max(talk.map_or(0, |talk| talk.timestamp));
-    let age_days = ((now - last) as f64 / 86_400.0).round() as i64;
-    if old_only && age_days < i64::from(min_days) {
+    let age_days = ((filter.now - last) as f64 / 86_400.0).round() as i64;
+    if filter.old_only && age_days < i64::from(filter.min_days) {
         return None;
     }
 
@@ -386,7 +388,7 @@ fn old_row(
         edit_url,
         thumbnail: format!("https://{}/wiki/Special:Redirect/file/{}?width=60", wiki.host(), wiki_urlencode(file)),
         age_days,
-        old: age_days >= i64::from(min_days),
+        old: age_days >= i64::from(filter.min_days),
         problem: false,
         source,
         usage,
@@ -493,13 +495,14 @@ mod tests {
         );
         revisions
             .insert((NS_FILE_TALK, file.to_string()), Revision { timestamp: now - 2 * 86_400, text: "Talk".into() });
-        let row = old_row(&wiki, "Foo", file, &revisions, None, 14, false, now).unwrap();
+        let filter = OldFilter { min_days: 14, old_only: false, now };
+        let row = old_row(&wiki, "Foo", file, &revisions, None, filter).unwrap();
         assert_eq!(row.age_days, 2);
         assert!(!row.old);
         assert!(row.source.contains("Talk"));
         assert!(row.remove_button.is_some());
         assert_eq!(row.delete_links.len(), DELETE_REASONS.len());
-        assert!(old_row(&wiki, "Foo", file, &revisions, None, 14, true, now).is_none());
+        assert!(old_row(&wiki, "Foo", file, &revisions, None, OldFilter { old_only: true, ..filter }).is_none());
     }
 
     fn page(bad_boys: Option<BadBoys>, old_ones: Option<OldOnes>) -> Page {

@@ -18,3 +18,15 @@ pub async fn send(config: &MonitorConfig, subject: &str, html: &str) -> Result<(
     AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.smtp_host).build().send(mail).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn no_recipient_sends_nothing() {
+        let config = MonitorConfig::default();
+        assert!(config.mail_to.is_none());
+        send(&config, "subject", "<p>body</p>").await.unwrap();
+    }
+}

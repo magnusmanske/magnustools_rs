@@ -25,6 +25,7 @@ pagepile = "0.1"
 percent-encoding = "2"
 rand = "0.9"
 regex = "1"
+secrecy = { version = "0.10", features = ["serde"] }
 reqwest = { version = "0.13", features = ["json", "form", "query", "multipart", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -39,7 +40,7 @@ tokio-util = { version = "0.7", features = ["io"] }
 tower-http = { version = "0.7", features = ["fs", "trace", "timeout", "compression-gzip", "compression-br", "catch-panic", "set-header"] }
 tracing = "0.1"
 url = "2"
-wikimisc = { git = "https://github.com/magnusmanske/wikimisc", features = ["cache", "database", "escape", "format", "http", "logging", "mediawiki", "oauth1", "replicas", "server", "sparql-client", "telemetry", "telemetry-wire", "title", "toolforge", "web", "wiki", "wiki-api"] }
+wikimisc = { git = "https://github.com/magnusmanske/wikimisc", features = ["cache", "database", "escape", "format", "http", "logging", "mediawiki", "oauth1", "replicas", "sandbox", "server", "sparql-client", "telemetry", "telemetry-wire", "title", "toolforge", "web", "wiki", "wiki-api"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

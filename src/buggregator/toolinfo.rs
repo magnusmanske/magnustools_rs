@@ -108,3 +108,15 @@ async fn load(state: &AppState) -> anyhow::Result<Vec<ToolInfo>> {
     }
     Ok(tools)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toolhub_names_are_ascii_slugs() {
+        assert_eq!(sanitize_name("mm_Bad God".to_string()), "mm_badgod");
+        assert_eq!(sanitize_name("mm_A-b_C.9!".to_string()), "mm_a-b_c9");
+        assert_eq!(sanitize_name("WHOLE TOOL".to_string()), "wholetool");
+    }
+}

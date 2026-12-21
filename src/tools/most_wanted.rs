@@ -490,7 +490,7 @@ pub(crate) async fn update(state: &AppState, wiki: &str) -> Result<()> {
     tokio::fs::rename(&count_tmp, &count_path)
         .await
         .with_context(|| format!("cannot replace {}", count_path.display()))?;
-    println!("{} entries written to {}", rows.len(), path.display());
+    tracing::info!("{} entries written to {}", rows.len(), path.display());
     Ok(())
 }
 

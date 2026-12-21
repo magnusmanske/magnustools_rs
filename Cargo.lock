@@ -1005,6 +1005,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "869b0adbda23651a9c5c0c3d270aac9fcb52e8622a8f2b17e57802d7791962f2"
 
 [[package]]
+name = "enumflags2"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
+dependencies = [
+ "enumflags2_derive",
+]
+
+[[package]]
+name = "enumflags2_derive"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1729,6 +1749,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "landlock"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03795bb5dba9d001e861618f7301289e3ad0bb146d0a8192ff5fd8b06d069087"
+dependencies = [
+ "enumflags2",
+ "libc",
+ "thiserror",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1865,6 +1896,7 @@ dependencies = [
  "rand 0.9.5",
  "regex",
  "reqwest",
+ "secrecy",
  "serde",
  "serde_json",
  "serde_urlencoded",
@@ -2947,6 +2979,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "secrecy"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e891af845473308773346dc847b2c23ee78fe442e0472ac50e22a18a93d3ae5a"
+dependencies = [
+ "serde",
+ "zeroize",
+]
+
+[[package]]
 name = "security-framework"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3527,9 +3569,9 @@ checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 
 [[package]]
 name = "toolforge"
-version = "6.3.0"
+version = "6.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d201540fc22a5fd67542fe9f54b911d1b1ccf852d04f998df675a882b4d08025"
+checksum = "3b9b6f1a0d1cf9a570f98fadaaa951566c47346f2b9df5b6738ab8863dfd2146"
 dependencies = [
  "dirs",
  "mysql_async",
@@ -3960,8 +4002,8 @@ dependencies = [
 
 [[package]]
 name = "wikimisc"
-version = "0.3.9"
-source = "git+https://github.com/magnusmanske/wikimisc#9340e2f88440421fb7047a1749fc1f760d7313a1"
+version = "0.4.1"
+source = "git+https://github.com/magnusmanske/wikimisc#99ed3dd096e7a3996f4e6f6f42450cf294cc9afd"
 dependencies = [
  "axum",
  "axum-extra",
@@ -3969,6 +4011,7 @@ dependencies = [
  "csv",
  "hmac 0.13.0",
  "httpdate",
+ "landlock",
  "log",
  "md5",
  "mediawiki",

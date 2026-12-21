@@ -81,7 +81,8 @@ pub async fn handler(
                 let template = crate::tools::config_page::cached(&state, &wiki, TEMPLATE).await?;
                 match template.as_deref() {
                     Some(html) => {
-                        page.links_html = Some(crate::tools::config_page::sanitize(&fill_in(html, &cas, &page.name)))
+                        let filled = fill_in(html, &cas, &page.name);
+                        page.links_html = Some(crate::tools::config_page::sanitize_async(filled).await?);
                     }
                     None => page.error = Some(format!("{wiki} has no {TEMPLATE}.")),
                 }

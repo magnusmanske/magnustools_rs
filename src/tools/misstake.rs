@@ -117,3 +117,22 @@ async fn results(state: &AppState, wiki: &Wiki, lines: &[&str]) -> Result<Result
         .collect();
     Ok(Results { pages: page_ids.len(), red_links: red.len(), wanted })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_has_wikipedia_defaults() {
+        let request = Request::default();
+        assert_eq!(request.language, "en");
+        assert_eq!(request.project, "wikipedia");
+        assert!(request.page.is_empty());
+        assert!(request.doit.is_none());
+        let parsed: Request = serde_urlencoded::from_str("language=de&project=wikisource&page=Foo").unwrap();
+        assert_eq!(
+            (parsed.language.as_str(), parsed.project.as_str(), parsed.page.as_str()),
+            ("de", "wikisource", "Foo")
+        );
+    }
+}

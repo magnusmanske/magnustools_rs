@@ -62,16 +62,21 @@ pub async fn handler(
 
     let images: HashMap<String, String> = inline_images(&state.http, image_urls(&html)).await.into_iter().collect();
     if !images.is_empty() {
-        // A single pass; the article can be tens of megabytes.
-        html = IMAGE_SRC
-            .replace_all(&html, |captures: &regex::Captures| {
-                let matched = &captures[0];
-                match captures.get(1).and_then(|url| images.get(url.as_str())) {
-                    Some(data) => matched.replace(&captures[1], data),
-                    None => matched.to_string(),
-                }
-            })
-            .into_owned();
+        // A single pass; the article can be tens of megabytes, so keep the
+        // regex replacement off the async workers.
+        html = wikimisc::blocking::run(move || {
+            IMAGE_SRC
+                .replace_all(&html, |captures: &regex::Captures| {
+                    let matched = &captures[0];
+                    match captures.get(1).and_then(|url| images.get(url.as_str())) {
+                        Some(data) => matched.replace(&captures[1], data),
+                        None => matched.to_string(),
+                    }
+                })
+                .into_owned()
+        })
+        .await
+        .ok_or_else(|| AppError::Internal("inlining the article's images failed".into()))?;
     }
     // Stylesheets and links are relative to Wikipedia.
     html = html.replacen("<head>", &format!("<head><base href=\"https://{}/\">", wiki.host()), 1);
@@ -119,7 +124,11 @@ async fn inline_images(http: &reqwest::Client, urls: Vec<String>) -> Vec<(String
             if total > MAX_TOTAL_BYTES {
                 return inlined;
             }
-            let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let Some(data) =
+                wikimisc::blocking::run(move || base64::engine::general_purpose::STANDARD.encode(&bytes)).await
+            else {
+                continue;
+            };
             inlined.push((url, format!("data:{mime};base64,{data}")));
         }
     }
