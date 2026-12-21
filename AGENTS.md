@@ -15,6 +15,11 @@
 - **Write tests** where it makes sense. Aim to keep test coverage high and tests simple.
 - **Warn me if you think what I ask of you is a bad idea.** Or just window dressing, with no improvement of functionality, UX, or code readability. Be honest.
 - **Fix clippy warnings**, even pre-existing ones.
+- **Update the sandbox policy** in `src/sandbox.rs` whenever code opens a new
+  file, directory, executable, or TCP port after start-up (including new
+  config paths or outbound endpoints), and keep its unit tests and
+  `tests/sandbox.rs` current. Read secrets in `Secrets::load` before the
+  sandbox is applied, never from an HTTP handler or job at runtime.
 
 # Buggregator triage
 - Closing issues, syncing git trackers and setting priorities is a repeatable process; see `triage/README.md`. Keep it current if the schema or APIs change.

@@ -127,6 +127,10 @@ anything else comes from there: the libraries other tools load
   and `assets/style.css` give all pages one look.
 - `src/wiki.rs`, `src/mediawiki.rs`, `src/replicas.rs`, `src/tool_db.rs`,
   `src/oauth.rs`: wikis, their API and databases, the tool database, OAuth.
+- `src/secrets.rs`: database credentials, OAuth consumers and the Flickr key,
+  read once at start-up before the sandbox is applied.
+- `src/sandbox.rs`: the Landlock policy for the web service and each job
+  command (see Sandbox below).
 - `bookmeta` (the [crate](https://crates.io/crates/bookmeta), repository
   `https://github.com/magnusmanske/bookmeta`): ISBN validation and catalogue
   lookups, shared with other tools. Set `google_books_api_key` in
@@ -204,6 +208,56 @@ dashboard service (a blocked bot, a web address that does not answer with
 ten minutes, no working web address, crash loops, memory). Each problem is
 mailed once, and again each day while it lasts; the dashboard and usage pages
 show the failing web addresses as well.
+
+## Sandbox
+
+After start-up the process restricts itself with
+[Landlock](https://docs.kernel.org/userspace-api/landlock.html): only the
+paths and TCP ports each command needs remain accessible. The config key
+`sandbox` is `off`, `best-effort` (default) or `require`; `$MAGNUSTOOLS_SANDBOX`
+overrides it (`MAGNUSTOOLS_SANDBOX=off` rolls back without a config change).
+On macOS Landlock does not exist, so the sandbox is a no-op there.
+
+The policy is in `src/sandbox.rs` (unit-tested per command), applied in
+`main()` **before** the Tokio runtime is built, because Landlock only covers
+the calling thread and threads created afterwards. Credentials, OAuth files,
+the config file and the Flickr key are read into `Secrets` first and are never
+granted. After start-up:
+
+| Command | Read-only | Read-write | Connect | Bind |
+|---|---|---|---|---|
+| web service | system paths, `public_html`, `dnb_wordcount_file`, `most_wanted_dir`, `monitor.status_page` | temp dir (OAuth uploader downloads) | 53, 80, 443, 3306 | `$PORT` |
+| `monitor` | system paths | `monitor.status_page`, `monitor.state_file` | 25, 53, 80, 443, 3306 | none |
+| `dashboard-alerts` | system paths | `monitor.dashboard_state_file` | 25, 53, 3306 | none |
+| `most-wanted` | system paths | `most_wanted_dir` | 53, 3306 | none |
+| other jobs and admin commands | system paths | none | 53, 80, 443, 3306 | none |
+
+System paths are narrowly the shared libraries, CA bundle, DNS/NSS
+configuration, `/dev/null`, `/dev/urandom`, the cgroup and the individual
+`/proc/self/*` files process statistics and telemetry read; `/proc/self/environ`
+is not granted. Nothing is executable. The monitor's single-file state files
+are created empty before the restriction if missing, because Landlock file
+rules bind to the inode; they are rewritten in place.
+
+Each command logs one line at start-up, for example:
+
+```text
+Sandbox (best-effort): fully enforced (Landlock: ABI 4)
+```
+
+Grep for `Sandbox`. `Landlock: ABI 4` or higher means TCP ports are enforced
+too; `ABI 1`–`3` means filesystem rules only. `not available` means the kernel
+lacks `CONFIG_LSM=landlock` or the container's seccomp profile blocks the
+`landlock_*` syscalls. `best-effort` logs and continues; `require` refuses to
+start unless the sandbox is fully enforced. The status is also pushed to the
+service dashboard as `magnustools_sandbox_enforced` (0 not enforced, 1 partial,
+2 fully) and `magnustools_sandbox_abi`.
+
+This is containment for a file-read or code-execution bug, not protection
+against SQL injection, XSS, CSRF or SSRF by host name, and not for secrets
+already in memory. Any new file, directory, executable or port a command opens
+after start-up must be added to `src/sandbox.rs`; the Linux integration test is
+`tests/sandbox.rs`.
 
 ## Deploy
 
