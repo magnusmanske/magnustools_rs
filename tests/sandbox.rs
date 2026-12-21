@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 //! Linux-only integration tests for the Landlock sandbox.
 //!
 //! A restriction is permanent, so every check that needs an unrestricted
@@ -5,8 +7,6 @@
 //! environment variable selecting the child case. The child applies the same
 //! `sandbox::policy` the service uses, then spawns a worker thread (and a
 //! Tokio runtime) and checks that the restriction covers them.
-
-#![cfg(target_os = "linux")]
 
 use magnustools_rs::{config::Config, sandbox};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -231,14 +231,12 @@ fn test_binary_web_service_with_required_sandbox() {
     }
 
     let mut health = String::new();
-    if listening {
-        if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let _ = stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-            let mut response = Vec::new();
-            let _ = stream.read_to_end(&mut response);
-            health = String::from_utf8_lossy(&response).into_owned();
-        }
+    if listening && let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        let mut response = Vec::new();
+        let _ = stream.read_to_end(&mut response);
+        health = String::from_utf8_lossy(&response).into_owned();
     }
     let _ = child.kill();
     let _ = child.wait();
