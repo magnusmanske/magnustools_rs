@@ -7,6 +7,7 @@ use crate::buggregator::{MAINTAINER, issues};
 use crate::state::AppState;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use secrecy::ExposeSecret;
 use serde_json::Value;
 use std::collections::HashSet;
 use wikimisc::mysql_async::Conn;
@@ -126,7 +127,10 @@ struct ForgeRepo<'a> {
 /// no longer lists as open (the PHP version never closed any). A repository
 /// that fails is skipped, so it cannot keep the others from syncing.
 pub(super) async fn from_forge(state: &AppState, conn: &mut Conn, forge: Forge) -> Result<()> {
-    let token = matches!(forge, Forge::GitHub).then_some(state.config.github_token.as_deref()).flatten();
+    let token = match forge {
+        Forge::GitHub => state.config.github_token.as_ref().map(|token| token.expose_secret()),
+        Forge::Codeberg => None,
+    };
     let repos: Vec<(u64, String, u64)> =
         conn.exec("SELECT id, html_url, tool_id FROM git_repo WHERE repo_type=? ORDER BY id", (forge.site(),)).await?;
     for (id, html_url, tool_id) in repos {

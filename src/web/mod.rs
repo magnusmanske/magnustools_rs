@@ -112,7 +112,8 @@ pub(crate) mod test_support {
             "uploader_oauth": public_html.join("none.ini"),
         }))
         .unwrap();
-        let state = AppState::new(config).unwrap();
+        let secrets = crate::secrets::Secrets::load(&config).unwrap();
+        let state = AppState::new(config, secrets).unwrap();
         let request = Request::get(uri).body(Body::empty()).unwrap();
         let response = router(Arc::new(state)).oneshot(request).await.unwrap();
         let status = response.status();

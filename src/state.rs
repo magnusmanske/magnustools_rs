@@ -5,16 +5,18 @@ use crate::config::Config;
 use crate::mediawiki::Api;
 use crate::oauth::{Consumer, OAuth};
 use crate::replicas::Replicas;
+use crate::secrets::Secrets;
 use crate::tool_db::ToolDb;
 use crate::wiki::Wiki;
 use anyhow::{Context, Result};
 use axum::http::HeaderMap;
 use axum_extra::extract::PrivateCookieJar;
 use axum_extra::extract::cookie::Key;
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+use wikimisc::toolforge::db::Cluster;
 
 /// Sent with every outbound request, per the Wikimedia User-Agent policy.
 pub const USER_AGENT: &str =
@@ -47,6 +49,8 @@ pub struct AppState {
     /// The Wikidata Terminator's candidate index, a separate ToolsDB database.
     pub terminator_db: ToolDb,
     pub cookie_key: Key,
+    /// The Flickr API key, read once at start-up.
+    pub flickr_key: Option<SecretString>,
     pub buggregator_oauth: Option<OAuth>,
     pub uploader_oauth: Option<OAuth>,
     /// Book metadata lookups, shared by the ISBN tools.
@@ -64,24 +68,31 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(config: Config) -> Result<Self> {
+    pub fn new(config: Config, secrets: Secrets) -> Result<Self> {
         let http = wikimisc::http::client(USER_AGENT)?;
+        let google_books_api_key = config.google_books_api_key.as_ref().map(|key| key.expose_secret().to_string());
         let book_sources = bookmeta::BookSources::new(http.clone())
-            .with_google_books_api_key(config.google_books_api_key.clone())
+            .with_google_books_api_key(google_books_api_key)
             .without_all(DISABLED_BOOK_SOURCES.iter().copied());
         let cookie_key = match &config.cookie_key {
-            Some(hex) => Key::try_from(decode_hex(hex)?.as_slice()).context("cookie_key must be 64 bytes")?,
+            Some(secret) => {
+                Key::try_from(decode_hex(secret.expose_secret())?.as_slice()).context("cookie_key must be 64 bytes")?
+            }
             None => {
                 tracing::warn!("no cookie_key configured: logins last until the next restart");
                 Key::generate()
             }
         };
+        let Secrets { database, buggregator_oauth, uploader_oauth, flickr_key } = secrets;
+        let replicas =
+            Replicas::builder(Cluster::Analytics).credentials(database.clone()).build().map_err(anyhow::Error::from)?;
         Ok(Self {
-            replicas: Replicas::new(&config.replica_credentials)?,
-            tool_db: ToolDb::new(&config.tool_db, &config.replica_credentials)?,
-            terminator_db: ToolDb::new(&config.terminator_db, &config.replica_credentials)?,
-            buggregator_oauth: oauth(&config.buggregator_oauth, &http),
-            uploader_oauth: oauth(&config.uploader_oauth, &http),
+            replicas,
+            tool_db: ToolDb::new(&config.tool_db, database.clone())?,
+            terminator_db: ToolDb::new(&config.terminator_db, database)?,
+            buggregator_oauth: oauth(buggregator_oauth, &http),
+            uploader_oauth: oauth(uploader_oauth, &http),
+            flickr_key,
             cookie_key,
             http,
             book_sources,
@@ -119,14 +130,8 @@ impl AppState {
     }
 }
 
-fn oauth(ini: &Path, http: &reqwest::Client) -> Option<OAuth> {
-    match Consumer::from_ini(ini) {
-        Ok(consumer) => Some(OAuth::new(consumer, http.clone())),
-        Err(e) => {
-            tracing::warn!("OAuth unavailable: {e:#}");
-            None
-        }
-    }
+fn oauth(consumer: Option<Consumer>, http: &reqwest::Client) -> Option<OAuth> {
+    consumer.map(|consumer| OAuth::new(consumer, http.clone()))
 }
 
 fn decode_hex(hex: &str) -> Result<Vec<u8>> {

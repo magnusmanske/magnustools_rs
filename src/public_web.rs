@@ -64,6 +64,9 @@ pub async fn download(url: &str, max_bytes: u64) -> Result<(tempfile::NamedTempF
     if !matches!(parsed.scheme(), "http" | "https") {
         bail!("only http and https URLs can be fetched");
     }
+    if parsed.port().is_some_and(|port| !matches!(port, 80 | 443)) {
+        bail!("only ports 80 and 443 can be fetched");
+    }
     let host = parsed.host().ok_or_else(|| anyhow!("the URL has no host"))?;
     // IP addresses in the URL bypass the resolver.
     if !host_is_public(Some(host)) {
@@ -193,6 +196,8 @@ mod tests {
             "http://[::1]/x",
             "ftp://example.org/x",
             "http://169.254.169.254/latest",
+            "http://example.com:8080/x",
+            "https://example.com:8443/x",
             "not a url",
         ] {
             assert!(download(url, 1000).await.is_err(), "{url}");

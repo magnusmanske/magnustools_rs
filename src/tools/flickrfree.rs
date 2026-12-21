@@ -9,6 +9,7 @@ use askama::Template;
 use axum::extract::State;
 use axum::response::Html;
 use chrono::DateTime;
+use secrecy::ExposeSecret;
 use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -95,15 +96,14 @@ pub async fn handler(State(state): State<Arc<AppState>>) -> Result<Html<String>,
 }
 
 async fn latest_photos(state: &AppState) -> Result<Vec<Photo>, AppError> {
-    let key_file = state.config.flickr_key_file.as_ref().ok_or_else(|| AppError::Internal("no Flickr key".into()))?;
-    let key = tokio::fs::read_to_string(key_file).await.context("cannot read the Flickr key")?;
+    let key = state.flickr_key.as_ref().ok_or_else(|| AppError::Internal("no Flickr key".into()))?;
     let licenses = LICENSES.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(",");
     let response: SearchResponse = state
         .http
         .get(FLICKR_API)
         .query(&[
             ("method", "flickr.photos.search"),
-            ("api_key", key.trim()),
+            ("api_key", key.expose_secret()),
             ("license", &licenses),
             ("per_page", "500"),
             ("sort", "date-posted-desc"),

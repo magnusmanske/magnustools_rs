@@ -3,6 +3,7 @@
 
 use crate::tool_db::ToolDbConfig;
 use anyhow::{Context, Result, bail};
+use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use wikimisc::telemetry::TelemetryConfig;
@@ -31,7 +32,7 @@ pub struct Config {
     /// Encrypts the login cookies: 64 bytes, hex. Without one, a random key
     /// is used, so logins last only until a restart, and only on one replica.
     #[serde(default)]
-    pub cookie_key: Option<String>,
+    pub cookie_key: Option<SecretString>,
     /// OAuth consumers (`consumerKey`, `consumerSecret`, `agent`); without
     /// the file, logging in to that part is unavailable.
     #[serde(default = "default_buggregator_oauth")]
@@ -44,11 +45,11 @@ pub struct Config {
     /// Google Books API key. Without one, the legacy GData feed is used;
     /// the v1 API needs a key, as keyless requests hit the shared quota.
     #[serde(default)]
-    pub google_books_api_key: Option<String>,
+    pub google_books_api_key: Option<SecretString>,
     /// GitHub API token for the issue sync. Without one, GitHub's anonymous
     /// rate limit (60 requests/hour) applies. May also come from `$GITHUB_TOKEN`.
     #[serde(default)]
-    pub github_token: Option<String>,
+    pub github_token: Option<SecretString>,
     /// Cached Wikisource DNB word counts, written by the old dnbtools job.
     #[serde(default = "default_dnb_wordcount_file")]
     pub dnb_wordcount_file: PathBuf,
@@ -61,6 +62,10 @@ pub struct Config {
     /// Service dashboard push; the token may also come from `$DASHBOARD_TOKEN`.
     #[serde(default)]
     pub telemetry: TelemetryConfig,
+    /// Landlock sandbox mode: `off`, `best-effort` (default) or `require`.
+    /// Overridden by `$MAGNUSTOOLS_SANDBOX`.
+    #[serde(default)]
+    pub sandbox: Option<String>,
 }
 
 /// The `monitor` job: checks tools, writes the status page, and mails new alerts.
@@ -154,9 +159,11 @@ impl Config {
             serde_json::from_str(&text).with_context(|| format!("invalid config file {}", path.display()))?;
         config.github_token = config
             .github_token
-            .or_else(|| std::env::var("GITHUB_TOKEN").ok())
-            .map(|token| token.trim().to_string())
-            .filter(|token| !token.is_empty());
+            .take()
+            .map(|token| token.expose_secret().trim().to_string())
+            .or_else(|| std::env::var("GITHUB_TOKEN").ok().map(|token| token.trim().to_string()))
+            .filter(|token| !token.is_empty())
+            .map(SecretString::from);
         // Used by concatenation (`{public_url}/buggregator/`), so keep it
         // without a trailing slash and reject anything that is not a URL.
         let public_url = url::Url::parse(&config.public_url)
@@ -215,7 +222,7 @@ mod tests {
     #[test]
     fn github_token_is_optional() {
         let (config, _dir) = load(r#"{"github_token": "abc"}"#);
-        assert_eq!(config.unwrap().github_token.as_deref(), Some("abc"));
+        assert_eq!(config.unwrap().github_token.unwrap().expose_secret(), "abc");
     }
 
     #[test]
@@ -246,7 +253,18 @@ mod tests {
     fn google_books_api_key_is_optional() {
         assert!(load("{}").0.unwrap().google_books_api_key.is_none());
         let (config, _dir) = load(r#"{"google_books_api_key": "key"}"#);
-        assert_eq!(config.unwrap().google_books_api_key.as_deref(), Some("key"));
+        assert_eq!(config.unwrap().google_books_api_key.unwrap().expose_secret(), "key");
+    }
+
+    #[test]
+    fn secrets_are_redacted_in_debug() {
+        let (config, _dir) = load(
+            r#"{"cookie_key": "0123456789abcdef", "google_books_api_key": "book-key", "github_token": "gh-token"}"#,
+        );
+        let debug = format!("{:?}", config.unwrap());
+        for secret in ["0123456789abcdef", "book-key", "gh-token"] {
+            assert!(!debug.contains(secret), "{secret} leaked in {debug}");
+        }
     }
 
     #[test]

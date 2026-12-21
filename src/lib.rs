@@ -2,6 +2,7 @@
 //!
 //! Errors are values here, not panics. The lints below keep production code
 //! that way; tests may `unwrap` freely.
+#![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
     deny(
@@ -35,6 +36,8 @@ pub mod mediawiki;
 pub mod oauth;
 pub mod public_web;
 pub mod replicas;
+pub mod sandbox;
+pub mod secrets;
 pub mod sort;
 pub mod state;
 pub mod text;

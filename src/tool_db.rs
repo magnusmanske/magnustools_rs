@@ -3,10 +3,10 @@
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use wikimisc::mysql_async::Conn;
+use wikimisc::toolforge::Credentials;
 use wikimisc::toolforge::pool::{CustomPool, ToolsDbPool};
 
 /// Getting a connection takes milliseconds; this long means none is coming.
@@ -57,14 +57,14 @@ impl std::fmt::Debug for ToolDb {
 }
 
 impl ToolDb {
-    pub fn new(config: &ToolDbConfig, credentials: &Path) -> Result<Self> {
+    pub fn new(config: &ToolDbConfig, credentials: Credentials) -> Result<Self> {
         let pool = match &config.url {
             Some(url) => Pool::Url(CustomPool::builder_from_url(url).context("invalid tool_db.url")?.build()?),
             None => {
                 let pool = ToolsDbPool::builder()
-                    .my_cnf_path(credentials)
+                    .credentials(credentials)
                     .build()
-                    .with_context(|| format!("cannot read the database credentials from {}", credentials.display()))?;
+                    .context("cannot build the tool database pool")?;
                 let database = config.database.replace("{user}", pool.user());
                 Pool::ToolsDb { pool, database }
             }
