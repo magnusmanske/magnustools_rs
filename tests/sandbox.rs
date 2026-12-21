@@ -25,7 +25,9 @@ const CHILD_BIND_DENIED_ENV: &str = "MAGNUSTOOLS_SANDBOX_TEST_BIND_DENIED_PORT";
 const CHILD_CASE: &str = "sandbox_child";
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("magnustools_{name}_{}", std::process::id()));
+    // Not `std::env::temp_dir()`: the web policy grants that directory for
+    // download temporary files, and the fixture must stay outside it.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("magnustools_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp dir");
     dir
